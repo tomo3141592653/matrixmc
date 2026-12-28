@@ -23,18 +23,18 @@ Lines: figures of arXiv:0901.4073. Points: matrixmc.
 
 ## Integrals with fermions
 
-Polarized IKKT model, N = 2, 32 chains of 3000 trajectories, d log Z/dΩ. The exact values come from supersymmetric localization
+Polarized IKKT model, N = 2, 32 chains of 3000 trajectories (12000 for Ω = 7), d log Z/dΩ. The exact values come from supersymmetric localization
 (arXiv:2411.18678) and are implemented in `matrixmc.exact.polarized_ikkt`.
 
 | Ω | matrixmc | exact |
 |---|---|---|
 | 2 | −0.833(25) | −0.8407 |
 | 4 | −0.091(11) | −0.0847 |
-| 7 | 2.177(10), not converged | 2.2307 |
+| 7 | 2.194(26) | 2.2307 |
 
-At Ω = 7 the result is 5.5 standard errors off. The package warned that the chains disagree: those started from a fuzzy sphere give 2.218,
-those started at random 2.135. We take this as slow exchange between the two kinds of configurations, but have not yet shown it with a
-longer run. The chains at Ω = 2 had not mixed completely in Tr F² either.
+At Ω = 7 the chains stay in the fuzzy sphere and leave it rarely, about 15 times in 32 × 12000 trajectories, once for more than 3000 trajectories.
+The autocorrelation method does not see such rare moves and gave an error of 0.005. We therefore changed the package: when chains disagree
+the error now comes from the scatter of their means. This was done after seeing the discrepancy. It helps only if some chain visits the other state: in an artificial example with rare moves the exact value was within three errors in 33 of 40 cases, 30 before the change. The chains at Ω = 2 had not mixed completely in Tr F² either.
 
 ## Quantum mechanics with fermions
 

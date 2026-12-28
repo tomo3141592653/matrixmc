@@ -20,7 +20,7 @@ s.problems()      # the lines that start with "!" as a list
 | message | meaning | what helps |
 |---|---|---|
 | series shorter than 50 autocorrelation times | the error bar itself is uncertain, often too small | larger `n`, longer `length` |
-| the chains disagree with each other | they have not forgotten their starts, or sit in different phases | longer run; compare starts |
+| the chains disagree with each other | they have not forgotten their starts, or sit in different phases; the error is then taken from their scatter | longer run; compare starts |
 | one chain was stuck | a trajectory entered a region where the step is too large | `target=0.95` |
 | Tr X^2 has a heavy tail | rare large matrices dominate the mean | larger N or D, or a mass |
 | eigenvalues ... left the range | the rational approximation for the fermions is not valid | larger `condition` |

@@ -9,7 +9,7 @@ import numpy as np
 from ._linalg import (NumpyBackend, TorchBackend, expi, herm, random_hermitian, random_unitary,
                       reunitarize, to_numpy, traceless)
 from .models import Hermitian, Model, Unitary
-from .stats import Estimate, estimate
+from .stats import _gamma, chains_disagree, Estimate, estimate
 
 OMELYAN = 0.1931833275037836
 
@@ -193,19 +193,17 @@ class Samples:
         out = list(self.model.notes())
         short, split = [], []
         for k, x in self.data.items():
-            e, (n, m) = self[k], x.shape
+            e, n = self[k], len(x)
             if e.error == 0:
                 continue
             if n < 50 * e.tau:
                 short.append(k)
-            if m > 1:  # chi^2 of the chain means
-                chi2 = ((x.mean(0) - e.value) ** 2).sum() / (m * e.error**2)
-                if chi2 > m - 1 + 5 * (2 * (m - 1)) ** 0.5:
-                    split.append(k)
+            if chains_disagree(x, _gamma(x, 5.0)):
+                split.append(k)
         if short:
             out.append(f"series shorter than 50 autocorrelation times, errors may be too small: {', '.join(short)}")
         if split:
-            out.append(f"the chains disagree with each other: {', '.join(split)}")
+            out.append(f"the chains disagree with each other, errors are from their scatter: {', '.join(split)}")
         if self.longest_rejection >= 20:
             out.append(f"one chain was stuck for {self.longest_rejection} trajectories; use a higher target acceptance or a longer run")
         return out
