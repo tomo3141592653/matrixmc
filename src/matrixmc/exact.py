@@ -199,3 +199,46 @@ def one_matrix_qm(N, coeffs, T, sites, points=500):
     rho = (f**2 @ occ) / N
     mom = [float(rho @ x**k) for k in range(max(3, len(c)))]
     return {"trX2": mom[2], "energy": float(sum((1 + k / 2) * ck * mom[k] for k, ck in enumerate(c) if k))}
+
+
+def polarized_ikkt(N, omega):
+    """d log Z / d omega of the polarized IKKT model for traceless matrices, N = 2 or 3.
+
+    Z is the sum over representations of SU(2) from supersymmetric localization, arXiv:2411.18678. It includes the phase
+    of the Pfaffian.
+    """
+    from math import factorial
+
+    if N not in (2, 3):
+        raise ValueError("available for N = 2 and 3")
+    parts = {2: [(2,), (1, 1)], 3: [(3,), (2, 1), (1, 1, 1)]}[N]
+
+    def log_z(w):
+        logs = []
+        for r in parts:
+            sizes = {n: r.count(n) for n in r}
+            c = 1.0
+            for n, k in sizes.items():
+                J = np.arange(1, n)
+                c *= (32 / (3 * np.pi) / n * np.prod((2 + 3 * J) ** 3 / (1 + 3 * J) ** 3)) ** k / factorial(k)
+            # one block at 0, the others on a grid; the centre of mass is the trace, which is left out
+            half = 12 / w**2 * 3 + 8
+            pts = {1: 1, 2: 40001, 3: 1601}[len(r)]
+            axis = np.sinh(np.linspace(-np.arcsinh(20 * half), np.arcsinh(20 * half), pts)) / 20
+            weight = np.gradient(axis) if pts > 1 else np.ones(1)
+            grids = np.meshgrid(*[axis] * (len(r) - 1), indexing="ij") if len(r) > 1 else []
+            m = [0.0, *grids]
+            q = sum(n * x**2 for n, x in zip(r, m)) - sum(n * x for n, x in zip(r, m)) ** 2 / N
+            f = np.exp(-3 * w**4 / 128 * q)
+            for g in range(len(grids)):
+                f = f * weight.reshape([-1 if i == g else 1 for i in range(len(grids))])
+            for i in range(len(r)):
+                for j in range(i):
+                    y = (8 * (m[i] - m[j])) ** 2
+                    for J in np.arange(abs(r[i] - r[j]) / 2, (r[i] + r[j]) / 2):
+                        f = f * (((2 + 3 * J) ** 2 + y) / ((1 + 3 * J) ** 2 + y)) ** 3 * ((3 * J) ** 2 + y) / ((3 + 3 * J) ** 2 + y)
+            logs.append(9 * w**4 / 2**15 * sum(n**3 - n for n in r) + np.log(c * np.sum(f)))
+        return np.logaddexp.reduce(logs)
+
+    e = 1e-4 * omega
+    return float((log_z(omega + e) - log_z(omega - e)) / (2 * e))

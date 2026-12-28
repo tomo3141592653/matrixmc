@@ -205,7 +205,12 @@ def test_mass_term():
 
     xp, X, U, *_ = fields(9, L=3, N=2, C=2)
     X = 0.5 * X
-    ld = lambda m: AdjointFermion(9, 3, 0.3, mass=m).log_det(X, U)[0]
+    zero, one = np.zeros((1, 3, 9, 1, 1), complex), np.ones((1, 3, 1, 1), complex)
+
+    def ld(m):  # without the trace, which decouples
+        op = AdjointFermion(9, 3, 0.3, mass=m)
+        return op.log_det(X, U)[0] - op.log_det(zero, one)[0]
+
     op = AdjointFermion(9, 3, 0.3, mass=1.5)
     e = 1e-3
     assert np.allclose(op.mass_term(X, U), -(ld(1.5 * (1 + e)) - ld(1.5 * (1 - e))) / 4 / e, rtol=1e-5)
@@ -217,3 +222,26 @@ def test_mass_term():
         S.append(pf.action(X, U))
     pf.op = op
     assert np.allclose(pf.mass_term(X, U), (S[0] - S[1]) / 2 / e, rtol=1e-4)
+
+
+@pytest.mark.parametrize("D", [3, 4, 6, 10])
+def test_point_fermion(D):
+    from matrixmc.fermions import PointFermion
+
+    xp = NumpyBackend(0)
+    rng = np.random.default_rng(0)
+    op = PointFermion(D, 0.7 if D == 10 else 0.0)
+    f, h = (rng.normal(size=(2, 1, op.n, 3, 3, 2)) @ [1, 1j] for _ in range(2))
+    X, U = random_hermitian(xp, (2, 1, D), 3), np.broadcast_to(np.eye(3) + 0j, (2, 1, 3, 3))
+    b = op.prepare(X, U)
+    dot = lambda u, v: (u.conj() * v).sum((1, 2, 3, 4))
+    assert np.allclose(dot(h, op.apply(f, b)), dot(op.apply_dagger(h, b), f))
+    dX, e = random_hermitian(xp, X.shape[:3], 3), 1e-5
+    val = lambda s: op.log_det(X + s * dX, U)[0]
+    assert np.allclose((val(e) - val(-e)) / 2 / e, (op.log_det(X, U)[2] * dX.swapaxes(-1, -2)).sum((1, 2, 3, 4)).real, rtol=1e-5)
+    # log |det M| does not depend on rotations of the massless matrices
+    q = np.linalg.qr(rng.normal(size=(D, D)))[0]
+    if D != 10:
+        assert np.allclose(op.log_det(np.einsum("ab,csbij->csaij", q, X), U)[0], val(0))
+    if D == 4:
+        assert np.allclose(op.log_det(X, U)[1], 1)  # no sign problem

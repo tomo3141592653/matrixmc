@@ -515,6 +515,120 @@ def holonomy(U):
     return W
 
 
+class SuperYangMills(YangMills):
+    """Super Yang-Mills matrix model with D = 4, 6 or 10 matrices (D = 10: IKKT, or IIB matrix model), Euclidean.
+
+        S = N Tr( -1/4 [Xa,Xb]^2 + 1/2 mass2_a Xa^2 + (2i myers/3) eps_abc Xa Xb Xc ) - 1/2 log |det M|,
+
+    with M from :class:`~matrixmc.fermions.PointFermion`. D = 3 needs masses. The phase of the Pfaffian is left out; it
+    is one for D = 4, and for N = 2. ``fermions``, ``condition`` and ``single`` are as in :class:`SuperQM`.
+    Without masses Tr X^2 has a power-law tail that does not become steeper with N: ``tail = 2(D - 3)`` (hep-th/9902113).
+    """
+
+    def __init__(self, N, D=10, mass2=0.0, myers=0.0, fermion_mass=0.0, fermions="rational", condition=1e5, single=False):
+        from .fermions import PointFermion, PseudoFermion
+
+        if fermions not in ("rational", "exact"):
+            raise ValueError("fermions must be 'rational' or 'exact'")
+        massive = np.all(np.asarray(mass2) > 0)
+        super().__init__(N, D, mass2 if massive else 1.0, myers)
+        if not massive:
+            if np.any(np.asarray(mass2) != 0):
+                raise ValueError("give a mass to all matrices or to none")
+            self.V = _Potential(D, 0.0, myers)
+            self.tail = 2 * (D - 3)
+            self.target = 0.97 if self.tail < 10 else 0.9
+            if D == 3 or fermion_mass:
+                raise ValueError("the integral diverges without masses for D = 3 or with a fermion mass")
+        self.fermion = PointFermion(D, fermion_mass)
+        self.pseudo = PseudoFermion(self.fermion, condition, single=single) if fermions == "rational" else None
+
+    separate_action = property(lambda self: self.pseudo is not None)
+    fast_steps = property(lambda self: 3 if self.pseudo else 0)
+
+    def _site(self, X):
+        one = 0 * X[:, :1]
+        i = np.arange(self.N)
+        one[..., i, i] = 1.0
+        return X[:, None], one
+
+    def refresh(self, state, backend):
+        if self.pseudo is None:
+            return False
+        self.pseudo.refresh(*self._site(state["X"]), backend)
+        return True
+
+    def action(self, state):
+        if self.pseudo is None:
+            return self.action_and_force(state)[0]
+        return YangMills.action_and_force(self, state)[0] + self.pseudo.action(*self._site(state["X"]))
+
+    def slow_force(self, state):
+        return {"X": self.pseudo.force(*self._site(state["X"]))[0][:, 0]}
+
+    def fast_force(self, state):
+        return YangMills.action_and_force(self, state)[1]
+
+    def action_and_force(self, state):
+        S, F = YangMills.action_and_force(self, state)
+        if self.pseudo:
+            return None, {"X": F["X"] + self.slow_force(state)["X"]}
+        logdet, _, FX, _ = self.fermion.log_det(*self._site(state["X"]))
+        return S - logdet / 2, {"X": F["X"] - FX[:, 0] / 2}
+
+    def observables(self, state):
+        out = super().observables(state)
+        X, N = state["X"], self.N
+        m = 0.0
+        if self.fermion.mass:
+            m = (self.pseudo or self.fermion).mass_term(*self._site(X)) / N**2
+        # scaling X in the integral with the Pfaffian, a polynomial of degree (D-2)(N^2-1) in X and the mass
+        dof = 2 * (self.D - 1) * (1 - 1 / N**2)
+        out["virial"] = (out.pop("virial") * self.D * (1 - 1 / N**2) + m) / dof
+        out["fermion_mass"] = m
+        if not self.fermion.mass:
+            del out["fermion_mass"]
+        return out
+
+    def notes(self):
+        return super().notes() + SuperQM.notes(self)
+
+    def exact(self):
+        out = {"virial": 1.0}
+        if not self.V.myers and not self.V.mass2.any():
+            out["action"] = (self.D - 1) * (1 - 1 / self.N**2) / 2
+        return out
+
+
+class PolarizedIKKT(SuperYangMills):
+    """IKKT model with the mass deformation that keeps 16 supersymmetries, in the normalisation of arXiv:2411.18678:
+
+        S = Tr( -1/4 [X,X]^2 + 3 omega^2/64 X_i^2 + omega^2/64 X_p^2 + i omega/3 eps_ijk X_i X_j X_k + fermions ),
+
+    i = 1, 2, 3 and p = 4, ..., 10, for traceless X. Observables other than ``dlogZ`` = d log Z / d omega are those of
+    :class:`SuperYangMills`, in terms of X / N^(1/4). The phase of the Pfaffian, left out here, is one only for N = 2.
+    """
+
+    def __init__(self, N, omega, **options):
+        w = omega / N**0.25
+        self.omega = omega
+        super().__init__(N, 10, mass2=[3 * w**2 / 32] * 3 + [w**2 / 32] * 7, myers=w / 2, fermion_mass=w / 4, **options)
+
+    def observables(self, state):
+        out = super().observables(state)
+        p = self.V.parts(state["X"])
+        out["dlogZ"] = -(self.N * (2 * p["S2"] + p["S3"]) + self.N**2 * out["fermion_mass"]) / self.omega
+        return out
+
+    def exact(self):
+        out = super().exact()
+        if self.N == 2:
+            from .exact import polarized_ikkt
+
+            out["dlogZ"] = polarized_ikkt(self.N, self.omega)
+        return out
+
+
 class EguchiKawai(Model):
     """Eguchi-Kawai reduced model of lattice Yang-Mills theory, optionally twisted.
 

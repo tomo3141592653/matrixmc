@@ -42,6 +42,7 @@ class AdjointFermion:
 
     def __init__(self, D, sites, a, kinetic="simple", antiperiodic=True, mass=0.0):
         self.D, self.sites, self.a, self.mass = D, sites, a, mass
+        self.n = 2 * (D - 1)  # spinor components
         self.gamma = gamma_matrices(D)
         if mass and D != 9:
             raise ValueError("the fermion mass needs D = 9")
@@ -85,7 +86,7 @@ class AdjointFermion:
     def prepare(self, X, U):
         """What ``apply`` needs to know about X (..., sites, D, N, N) and U (..., sites, N, N)."""
         g = self._const("gamma", X)
-        n, N = 2 * (self.D - 1), X.shape[-1]
+        n, N = self.n, X.shape[-1]
 
         def block(Y):  # sum_a gamma_a (x) Y_a as one matrix of size nN
             flat = g.reshape(self.D, n * n).swapaxes(0, 1) @ Y.reshape(*Y.shape[:-2], N * N)
@@ -152,7 +153,7 @@ class AdjointFermion:
 
     def dense(self, X, U):
         """M as a matrix of size sites * 2(D-1) * N^2, shape ``(chains, size, size)`` (NumPy)."""
-        n, N = 2 * (self.D - 1), X.shape[-1]
+        n, N = self.n, X.shape[-1]
         size = self.sites * n * N * N
         e = np.eye(size, dtype=complex).reshape(1, size, self.sites, n, N, N)
         e = np.broadcast_to(e, (len(X), *e.shape[1:]))
@@ -163,9 +164,11 @@ class AdjointFermion:
         """log |det M|, the phase of det M, and the forces of log |det M| (dense; for small systems)."""
         M = self.dense(X, U)
         phase, logdet = np.linalg.slogdet(M)
-        n, N = 2 * (self.D - 1), X.shape[-1]
+        n, N = self.n, X.shape[-1]
         size = M.shape[-1]
         # Re Tr(M^-1 dM) = sum_j Re < (M^-1)^+ e_j, dM e_j >
+        bad = ~np.isfinite(logdet)
+        M, logdet = np.where(bad[:, None, None], np.eye(size), M), np.where(bad, np.nan, logdet)
         left = dag(np.linalg.inv(M)).swapaxes(1, 2).reshape(len(X), size, self.sites, n, N, N)
         right = np.broadcast_to(np.eye(size, dtype=complex).reshape(1, size, self.sites, n, N, N), left.shape)
         FX, FU = self.force(left, right, self.prepare(X[:, None], U[:, None]))
@@ -174,15 +177,70 @@ class AdjointFermion:
     def mass_term(self, X, U):
         """The derivative of -1/2 log |det M| with respect to log(mass) (dense)."""
         M = self.dense(X, U)
-        n, N, size = 2 * (self.D - 1), X.shape[-1], M.shape[-1]
+        n, N, size = self.n, X.shape[-1], M.shape[-1]
         e = np.eye(size, dtype=complex).reshape(size, self.sites, n, N, N)
         dM = self.mass_vertex(e).reshape(size, size).T
         return -np.trace(np.linalg.solve(M, np.broadcast_to(dM, M.shape)), axis1=1, axis2=2).real / 2
 
     def mass_vertex(self, f):
-        """The derivative of M f with respect to log(mass)."""
+        """The derivative of M f with respect to log(mass), without the trace of f, which decouples."""
+        f = traceless(f)
         *lead, n, N, _ = f.shape
         return self.a * self.mass * (self._const("G3", f) @ f.reshape(*lead, n, N * N)).reshape(f.shape)
+
+
+class PointFermion(AdjointFermion):
+    """Fermions of super Yang-Mills theory reduced to a point, with D = 3, 4, 6 or 10 matrices X.
+
+    M = gamma_a [X_a, .] + i [X_D, .] - i m gamma_1 gamma_2 gamma_3,  a = 1, ..., D - 1, on 2(D - 2) spinor components.
+    X has shape ``(..., 1, D, N, N)``; the site axis and U are there only to share code with :class:`AdjointFermion`.
+    """
+
+    def __init__(self, D, mass=0.0):
+        if D not in (3, 4, 6, 10):
+            raise ValueError("supersymmetric models exist for D = 3, 4, 6 and 10 matrices")
+        super().__init__(D - 1, 1, 1.0, mass=mass)
+        self.D = D
+        self.gamma = np.concatenate([self.gamma, 1j * np.eye(self.n)[None]])
+        self.adjoint = np.array([1.0] * (D - 1) + [-1.0])  # gamma_a^+ = +- gamma_a
+
+    def prepare(self, X, U):
+        s = self._const("adjoint", X)[:, None, None]
+        b, c = super().prepare(X, U), super().prepare(s * X, U)
+        return {"G": b["G"], "GT": b["GT"], "Gd": c["G"], "GTd": c["GT"]}
+
+    def apply(self, f, b):
+        return self._yukawa(f, b)
+
+    def apply_dagger(self, f, b):
+        return self._yukawa(f, {"G": b["Gd"], "GT": b["GTd"]})
+
+    def _dF(self, left, right, b):
+        return 0 * right[..., 0, :, :]
+
+    def fwd(self, f, b):
+        return f
+
+    bwd = fwd
+
+    def dense(self, X, U):
+        """M on traceless matrices, and one on the traces, where M would vanish."""
+        size = self.n * X.shape[-1] ** 2
+        e = np.eye(size, dtype=complex).reshape(1, size, 1, self.n, *X.shape[-2:])
+        e = np.broadcast_to(e, (len(X), *e.shape[1:]))
+        t = traceless(e)
+        return (self.apply(t, self.prepare(X[:, None], U[:, None])) + e - t).reshape(len(X), size, size).swapaxes(1, 2)
+
+    def log_det(self, X, U):
+        M = self.dense(X, U)
+        phase, logdet = np.linalg.slogdet(M)
+        C, n, N = len(X), self.n, X.shape[-1]
+        bad = ~np.isfinite(logdet)  # an overflowed trajectory: rejected because its action is not a number
+        M, logdet = np.where(bad[:, None, None], np.eye(M.shape[-1]), M), np.where(bad, np.nan, logdet)
+        W = np.linalg.inv(M).reshape(C, n, N * N, n, N * N).transpose(0, 2, 4, 1, 3).reshape(C, N**4, n * n)
+        B = (W @ self.gamma.swapaxes(1, 2).reshape(self.D, n * n).T).reshape(C, N, N, N, N, self.D)
+        F = np.einsum("cklila->caki", B) - np.einsum("cklkja->cajl", B)
+        return logdet, phase, herm(F)[:, None], 0 * U
 
 
 class PseudoFermion:
@@ -218,7 +276,7 @@ class PseudoFermion:
 
     def refresh(self, X, U, backend):
         op, N = self.op, X.shape[-1]
-        shape = (X.shape[0], op.sites, 2 * (op.D - 1), N, N)
+        shape = (X.shape[0], op.sites, op.n, N, N)
         K = self._K(op.prepare(X, U))
         eta = traceless((backend.normal(shape) + 1j * backend.normal(shape)) / 2**0.5)
         # power iteration underestimates; the margin also covers the change along a trajectory
