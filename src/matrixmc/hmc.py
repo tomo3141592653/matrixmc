@@ -1,0 +1,303 @@
+"""Hamiltonian Monte Carlo for any :class:`~matrixmc.models.Model`, many chains at once."""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from ._linalg import (NumpyBackend, TorchBackend, expi, herm, random_hermitian, random_unitary,
+                      reunitarize, to_numpy, traceless)
+from .models import Hermitian, Model, Unitary
+from .stats import Estimate, estimate
+
+OMELYAN = 0.1931833275037836
+
+
+def _backend(name, seed, device):
+    if name == "numpy":
+        return NumpyBackend(seed)
+    if name == "torch":
+        return TorchBackend(seed, device)
+    raise ValueError(f"backend must be 'numpy' or 'torch', not {name!r}")
+
+
+def initial_state(model: Model, chains, backend, start="cold"):
+    """'cold': zero / unit matrices. 'hot': small Gaussian / Haar random matrices."""
+    if start not in ("cold", "hot"):
+        raise ValueError("start must be 'cold', 'hot' or a state dictionary")
+    out = {}
+    for k, f in model.fields.items():
+        shape = (chains, *f.shape)
+        if isinstance(f, Hermitian):
+            h = random_hermitian(backend, shape, model.N, f.traceless)
+            out[k] = h * (model.N**-0.5 if start == "hot" else 0.0)
+        elif start == "hot":
+            u = random_unitary(backend, shape, model.N)
+            if f.special:
+                w = np.linalg.det(to_numpy(u)) ** (-1 / model.N)
+                u = u * backend.asarray(w)[..., None, None]
+            out[k] = u
+        else:
+            e = np.broadcast_to(np.eye(model.N, dtype=complex), (*shape, model.N, model.N))
+            out[k] = backend.asarray(e.copy())
+    return out
+
+
+def _checked(model, start, xp):
+    """A user-supplied state: right names and shapes, Hermitian or unitary, traceless where the model needs it."""
+    if set(start) != set(model.fields):
+        raise ValueError(f"the start needs exactly the fields {sorted(model.fields)}, not {sorted(start)}")
+    out, chains = {}, None
+    for k, f in model.fields.items():
+        x = xp.asarray(start[k])
+        want = (*f.shape, model.N, model.N)
+        chains = chains or x.shape[0]
+        if tuple(x.shape) != (chains, *want):
+            raise ValueError(f"start[{k!r}] must have shape (chains, {', '.join(map(str, want))}), not {tuple(x.shape)}")
+        if isinstance(f, Unitary):
+            y, kind = reunitarize(x), "unitary"
+        else:
+            y, kind = herm(x), "Hermitian"
+            if f.traceless and float(abs(y - traceless(y)).max()) > 1e-8 * (1 + float(abs(y).max())):
+                raise ValueError(f"start[{k!r}] must be traceless")
+            y = traceless(y) if f.traceless else y
+        if not float(abs(y - x).max()) <= 1e-6 * (1 + float(abs(x).max())):
+            raise ValueError(f"start[{k!r}] is not {kind}")
+        out[k] = y
+    return out
+
+
+def _forces(model, state):
+    S, F = model.action_and_force(state)
+    for k, f in model.fields.items():
+        if getattr(f, "traceless", False) or getattr(f, "special", False):
+            F[k] = traceless(F[k])
+    return S, F
+
+
+def _drift(model, state, P, eps):
+    out = {}
+    for k, f in model.fields.items():
+        h = eps * f.scale
+        out[k] = state[k] + h * P[k] if isinstance(f, Hermitian) else expi(h * P[k]) @ state[k]
+    return out
+
+
+def _kick(model, P, F, eps):
+    return {k: P[k] - eps * f.scale * F[k] for k, f in model.fields.items()}
+
+
+def integrate(model, state, P, eps, steps, F=None, integrator="omelyan"):
+    """Molecular dynamics. Returns the new state, momenta, action and force."""
+    if F is None:
+        F = _forces(model, state)[1]
+    if integrator == "leapfrog":
+        for _ in range(steps):
+            P = _kick(model, P, F, eps / 2)
+            state = _drift(model, state, P, eps)
+            S, F = _forces(model, state)
+            P = _kick(model, P, F, eps / 2)
+    elif integrator == "omelyan":
+        for _ in range(steps):
+            P = _kick(model, P, F, OMELYAN * eps)
+            state = _drift(model, state, P, eps / 2)
+            P = _kick(model, P, _forces(model, state)[1], (1 - 2 * OMELYAN) * eps)
+            state = _drift(model, state, P, eps / 2)
+            S, F = _forces(model, state)
+            P = _kick(model, P, F, OMELYAN * eps)
+    else:
+        raise ValueError("integrator must be 'leapfrog' or 'omelyan'")
+    return state, P, S, F
+
+
+def _steps(length, eps):
+    return max(1, int(np.ceil(length / eps - 0.25)))
+
+
+def random_momenta(model, chains, backend):
+    return {
+        k: random_hermitian(backend, (chains, *f.shape), model.N,
+                            getattr(f, "traceless", False) or getattr(f, "special", False))
+        for k, f in model.fields.items()
+    }
+
+
+def kinetic_energy(P):
+    return sum((p.real**2 + p.imag**2).reshape(p.shape[0], -1).sum(1) for p in P.values()) / 2
+
+
+@dataclass
+class Samples:
+    """Result of :func:`sample`. ``samples["trX2"]`` is an :class:`Estimate`."""
+
+    model: Model
+    data: dict  # name -> array (steps, chains)
+    configs: dict  # field -> array (kept, chains, ..., N, N); empty unless keep_every is set
+    acceptance: float
+    exp_dH: Estimate
+    step_size: float
+    steps: int
+    state: dict = field(repr=False)
+    rng_state: object = field(repr=False, default=None)
+    length: float = 1.0
+    integrator: str = "omelyan"
+    backend: str = "numpy"
+    longest_rejection: int = 0  # most consecutive rejections in any chain
+
+    def __getitem__(self, name) -> Estimate:
+        return estimate(self.data[name])
+
+    def __iter__(self):
+        return iter(self.data)
+
+    def flat(self, name="X"):
+        """Kept configurations with the step and chain axes merged."""
+        if name not in self.configs:
+            raise KeyError(f"no configurations of {name!r} were kept; pass keep_every=... to sample()")
+        c = self.configs[name]
+        return c.reshape(-1, *c.shape[2:])
+
+    def summary(self) -> str:
+        exact = self.model.exact()
+        lines = [f"{'':12}{'mean':>16}{'tau':>8}{'exact':>14}{'pull':>7}"]
+        for k in self.data:
+            e = self[k]
+            tail = f"{exact[k]:14.6g}{e.pull(exact[k]):7.1f}" if k in exact and e.error > 0 else ""
+            lines.append(f"{k:12}{str(e):>16}{e.tau:8.1f}{tail}")
+        m = len(next(iter(self.state.values())))
+        lines.append(f"{m} chains x {self.exp_dH.n // m} trajectories, acceptance {self.acceptance:.2f}, "
+                     f"<exp(-dH)> = {self.exp_dH}")
+        return "\n".join(lines + ["! " + p for p in self.problems()])
+
+    def problems(self) -> list:
+        """Signs that the error bars cannot be trusted, in words. An empty list is good but proves nothing."""
+        out = list(self.model.notes())
+        short, split = [], []
+        for k, x in self.data.items():
+            e, (n, m) = self[k], x.shape
+            if e.error == 0:
+                continue
+            if n < 50 * e.tau:
+                short.append(k)
+            if m > 1:  # chi^2 of the chain means
+                chi2 = ((x.mean(0) - e.value) ** 2).sum() / (m * e.error**2)
+                if chi2 > m - 1 + 5 * (2 * (m - 1)) ** 0.5:
+                    split.append(k)
+        if short:
+            out.append(f"series shorter than 50 autocorrelation times, errors may be too small: {', '.join(short)}")
+        if split:
+            out.append(f"the chains disagree with each other: {', '.join(split)}")
+        if self.longest_rejection >= 20:
+            out.append(f"one chain was stuck for {self.longest_rejection} trajectories; use a higher target acceptance or a longer run")
+        return out
+
+    __str__ = summary
+
+    def save(self, path):
+        """Write everything needed to analyse or continue the run (npz)."""
+        arr = {f"data/{k}": v for k, v in self.data.items()}
+        arr |= {f"config/{k}": v for k, v in self.configs.items()}
+        arr |= {f"state/{k}": to_numpy(v) for k, v in self.state.items()}
+        meta = dict(acceptance=self.acceptance, step_size=self.step_size, steps=self.steps, rng=self.rng_state,
+                    length=self.length, integrator=self.integrator, backend=self.backend,
+                    longest_rejection=self.longest_rejection,
+                    exp_dH=[self.exp_dH.value, self.exp_dH.error, self.exp_dH.tau, self.exp_dH.n])
+        np.savez(_npz(path), meta=json.dumps(meta), **arr)
+
+
+def _npz(path):
+    return path if str(path).endswith(".npz") else f"{path}.npz"
+
+
+def load(path, model) -> Samples:
+    """Read a file written by :meth:`Samples.save`."""
+    with np.load(_npz(path)) as z:
+        meta = json.loads(str(z["meta"]))
+        part = lambda p: {k.split("/", 1)[1]: z[k] for k in z.files if k.startswith(p + "/")}
+        return Samples(model, part("data"), part("config"), meta["acceptance"], Estimate(*meta["exp_dH"]),
+                       meta["step_size"], meta["steps"], part("state"), meta["rng"],
+                       meta["length"], meta["integrator"], meta["backend"], meta["longest_rejection"])
+
+
+def sample(model: Model, n=1000, chains=8, warmup=None, seed=None, start="cold", *, length=None, step_size=None,
+           target=None, integrator=None, keep_every=None, backend=None, device="cpu", progress=False) -> Samples:
+    """Draw ``n`` trajectories in each of ``chains`` independent chains.
+
+    ``step_size`` (0.1 if not given) is only the first guess: it is tuned during ``warmup`` (default n//4, at
+    least 100) to the acceptance ``target`` (default 0.8, or 0.97 where the matrices have heavy tails, because a
+    larger step cannot enter the tail) and then frozen; with ``warmup=0`` it is used as it is.
+    ``length`` is the mean trajectory length (default 1); each trajectory is up to 20% shorter or longer, which
+    avoids periodic orbits. ``integrator`` is "omelyan" (default) or "leapfrog", ``backend`` "numpy" or "torch".
+
+    ``start`` is "cold", "hot", a dictionary of arrays with a chain axis in front, or a previous :class:`Samples` to
+    continue from. Then warmup defaults to 0, the settings and the random stream are taken over, and the result
+    holds only the new trajectories.
+    """
+    if n < 4:
+        raise ValueError("n must be at least 4")
+    prev = start if isinstance(start, Samples) else None
+    target = target or model.target
+    length = length or (prev.length if prev else 1.0)
+    integrator = integrator or (prev.integrator if prev else "omelyan")
+    backend = backend or (prev.backend if prev else "numpy")
+    xp = _backend(backend, seed, device)
+    if prev:
+        warmup = 0 if warmup is None else warmup
+        step_size = step_size or prev.step_size
+        start = prev.state
+        if seed is None:
+            if backend != prev.backend:
+                raise ValueError(f"the run used backend={prev.backend!r}; pass a new seed to continue with {backend!r}")
+            xp.set_state(prev.rng_state)
+    if isinstance(start, dict):
+        state = _checked(model, {k: to_numpy(v) for k, v in start.items()}, xp)
+        chains = len(next(iter(state.values())))
+    else:
+        state = initial_state(model, chains, xp, start)
+    warmup = max(100, n // 4) if warmup is None else warmup
+    eps = step_size or 0.1
+    where = xp.torch.where if backend == "torch" else np.where
+    exp = xp.torch.exp if backend == "torch" else np.exp
+
+    S, F = _forces(model, state)
+    data, configs, boltz, acc = {}, {k: [] for k in model.fields}, [], 0.0
+    stuck, longest = np.zeros(chains, int), 0
+    for it in range(-warmup, n):
+        P = random_momenta(model, chains, xp)
+        tau = length * (0.8 + 0.4 * float(xp.uniform((1,))[0]))
+        steps = _steps(tau, eps)
+        H0 = S + kinetic_energy(P)
+        with np.errstate(over="ignore", invalid="ignore"):
+            new, P, S1, F1 = integrate(model, state, P, tau / steps, steps, F, integrator)
+            dH = S1 + kinetic_energy(P) - H0
+        dH = where(dH == dH, dH, xp.asarray(np.inf))  # an overflowed trajectory is rejected
+        prob = exp(-dH.clip(-50, 700))
+        ok = xp.uniform((chains,)) < prob
+
+        def pick(a, b):
+            return where(ok.reshape((chains,) + (1,) * (a.ndim - 1)), a, b)
+
+        for k, f in model.fields.items():
+            fresh = reunitarize(new[k]) if isinstance(f, Unitary) else herm(new[k])
+            state[k], F[k] = pick(fresh, state[k]), pick(F1[k], F[k])
+        S = pick(S1, S)
+        rate = float(prob.clip(0, 1).mean())
+        if it < 0:
+            eps = min(eps * np.exp((rate - target) * (1.0 if it < -warmup // 2 else 0.3)), length)
+            continue
+        acc += rate / n
+        stuck = np.where(to_numpy(ok), 0, stuck + 1)
+        longest = max(longest, int(stuck.max()))
+        boltz.append(to_numpy(prob))
+        for k, v in model.observables(state).items():
+            data.setdefault(k, []).append(to_numpy(v))
+        if keep_every and it % keep_every == keep_every - 1:
+            for k in configs:
+                configs[k].append(to_numpy(state[k]))
+        if progress and (it + 1) % max(1, n // 10) == 0:
+            print(f"{it + 1}/{n} trajectories, acceptance {acc * n / (it + 1):.2f}", flush=True)
+    return Samples(model, {k: np.array(v) for k, v in data.items()},
+                   {k: np.array(v) for k, v in configs.items()} if keep_every else {},
+                   acc, estimate(np.array(boltz)), eps, _steps(length, eps), state, xp.get_state(),
+                   length, integrator, backend, longest)

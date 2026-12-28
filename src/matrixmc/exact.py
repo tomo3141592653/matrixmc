@@ -1,0 +1,201 @@
+"""Exact finite-N results used to check the simulations (and useful on their own)."""
+from __future__ import annotations
+
+import numpy as np
+from scipy.special import ive
+
+
+def _range(V, height):
+    """Interval outside of which V exceeds its minimum by ``height``, and the minimum."""
+    if V.degree() < 2 or V.degree() % 2 or V.coef[-1] <= 0:
+        raise ValueError("V must have even degree and a positive leading coefficient")
+    crit = V.deriv().roots()
+    crit = crit[abs(crit.imag) < 1e-9 * (1 + abs(crit))].real
+    vmin = V(crit).min()
+    ends = []
+    for x0, sign in ((crit.min(), -1), (crit.max(), 1)):  # V is monotonic outside its critical points
+        d = 1e-6
+        while V(x0 + sign * d) - vmin < height:
+            d *= 1.05
+        ends.append(x0 + sign * d)
+    return *ends, vmin
+
+
+def _jacobi(N, coeffs, extra=8):
+    """Recurrence coefficients of the polynomials orthogonal under exp(-N V), and the N-fermion density."""
+    V = np.polynomial.Polynomial(np.trim_zeros(np.asarray(coeffs, dtype=float), "b"))
+    lo, hi, vmin = _range(V, 60 / N + 12)
+    # the weight vanishes at both ends, so the trapezoidal rule converges exponentially
+    x = np.linspace(lo, hi, max(3000, 20 * N))
+    h = x[1] - x[0]
+    n = N + extra
+    a, b, rho = np.zeros(n), np.zeros(n), np.zeros(len(x))
+    # the functions are cur * exp(scale): the weight alone would underflow, the polynomials alone overflow
+    scale = -N / 2 * (V(x) - vmin)
+    prev, cur = np.zeros(len(x)), np.ones(len(x))
+    cur /= np.sqrt(h * np.exp(2 * scale).sum())
+    for k in range(n):
+        f2 = np.exp(2 * (scale + np.log(np.maximum(abs(cur), 1e-300)))) * h
+        if k < N:
+            rho += f2 / h / N
+        a[k] = (x * f2).sum()
+        nxt = (x - a[k]) * cur - (b[k - 1] * prev if k else 0)
+        b[k] = np.sqrt(np.exp(2 * (scale + np.log(np.maximum(abs(nxt), 1e-300)))).sum() * h)
+        prev, cur = cur, nxt / b[k]
+        big = np.maximum(abs(cur), abs(prev))
+        big = np.where(big > 1e50, big, 1.0)
+        prev, cur, scale = prev / big, cur / big, scale + np.log(big)
+    return a, b, x, rho
+
+
+def one_matrix(N, coeffs, kmax=6):
+    """<Tr M^k>/N for k = 0..kmax in the model S = N Tr V(M), from orthogonal polynomials."""
+    a, b, *_ = _jacobi(N, coeffs, extra=kmax + 2)
+    out, P = [], np.eye(len(a))
+    for _ in range(kmax + 1):
+        out.append(np.trace(P[:N, :N]) / N)
+        Q = P * a  # P times the tridiagonal matrix (a, b)
+        Q[:, 1:] += P[:, :-1] * b[:-1]
+        Q[:, :-1] += P[:, 1:] * b[:-1]
+        P = Q
+    return np.array(out)
+
+
+def one_matrix_density(N, coeffs):
+    """Exact eigenvalue density of the one-matrix model: returns (x, rho) with integral one."""
+    return _jacobi(N, coeffs)[2:]
+
+
+def gross_witten(N, lam):
+    """<Tr U>/N in the Gross-Witten-Wadia model at finite N, from orthogonal polynomials on the circle."""
+    m = 64 + 8 * N + int(16 * (N / lam) ** 0.5) * 4
+    t = 2 * np.pi * np.arange(m) / m
+    w = np.exp(2 * N / lam * (np.cos(t) - 1))
+    z, sw = np.exp(1j * t), np.sqrt(w / w.sum())
+    Q, tr = [sw.astype(complex)], 0.0
+    for _ in range(N):  # Arnoldi: Tr U is the trace of multiplication by z on degree < N
+        v = z * Q[-1]
+        tr += np.vdot(Q[-1], v).real
+        B = np.array(Q)
+        for _ in range(2):
+            v = v - (B.conj() @ v) @ B
+        Q.append(v / np.linalg.norm(v))
+    return tr / N
+
+
+def gross_witten_planar(lam):
+    """Large-N limit of :func:`gross_witten`."""
+    return 1 / lam if lam >= 2 else 1 - lam / 4
+
+
+def eguchi_kawai_su2(lam, twist=0):
+    """Mean plaquette of the D=2 Eguchi-Kawai model for N = 2.
+
+    Characters integrate to int dU dV chi_r(U V U^+ V^+) = 1/d_r, so Z(k) = sum_n I_n(4k)/(2k) with k = 2/lam.
+    """
+    k = 2 / lam
+    n = np.arange(1, int(40 + 16 * k))
+    sign = (-1.0) ** (n * twist) * (-1.0) ** twist  # the twist z = -1 acts as k -> -k
+    z = (sign * ive(n, 4 * k)).sum()
+    dz = (sign * 2 * (ive(n - 1, 4 * k) + ive(n + 1, 4 * k))).sum()
+    return float((dz / z - 1 / k) / 4)
+
+
+def gauged_oscillator(N, D, T, sites, mass, kinetic="simple", grid=None):
+    """D gauged harmonic oscillators in the adjoint of SU(N), N = 2 or 3, on the time lattice.
+
+    The matrices are integrated out by hand; what is left is the integral over the
+    holonomy eigenvalues, done here by quadrature. Exact at finite lattice spacing.
+    """
+    from .models import KINETIC
+
+    if N not in (2, 3):
+        raise ValueError("gauged_oscillator is implemented for N = 2 and 3")
+    g0, g1, g2 = KINETIC[kinetic]
+    a = 1 / (T * sites)
+    q = 2 * np.pi * np.arange(sites) / sites
+
+    # the integrand has peaks of width mass/T where two angles meet; all angles sit on one periodic grid
+    m = grid or max(4096 if N == 2 else 384, int(40 * T / mass))
+    if N == 3 and m > 4000:
+        raise ValueError(f"mass/T = {mass / T:.2g} is too small for the N = 3 quadrature")
+    phi = np.arange(m) * 2 * np.pi / m
+    p = q + phi[:, None] / sites
+    lam = g0 + 2 * g1 * np.cos(p) + 2 * g2 * np.cos(2 * p) + (a * mass) ** 2
+    with np.errstate(divide="ignore"):
+        logf = 2 * np.log(abs(np.sin(phi / 2))) - D * np.log(lam).sum(1)
+    inv, z = (1 / lam).sum(1), np.exp(1j * phi)
+    k = np.arange(m)
+    if N == 2:
+        logw, x2, tr = logf, inv[0] + 2 * inv, z + 1
+    else:
+        ij = (k[:, None] - k) % m
+        logw = logf[:, None] + logf + logf[ij]
+        x2 = 2 * (inv[0] + inv[:, None] + inv + inv[ij])
+        tr = z[:, None] + z + 1
+    w = np.exp(logw - logw.max())
+    w /= w.sum()
+    trx2 = float((w * x2).sum() * D * a / (N**2 * sites))
+    return {"trX2": trx2, "energy": mass**2 * trx2, "polyakov": float((w * abs(tr)).sum() / N)}
+
+
+def yang_mills_su2(D):
+    """<Tr X^2>/N of the massless Yang-Mills model for N = 2 and D >= 7 (it is infinite for D = 5, 6).
+
+    X_a = x_a . sigma/2; the integral depends only on the eigenvalues a > b > c of the 3x3 matrix sum_a x_a x_a^T.
+    The overall scale is integrated by hand, the two ratios numerically.
+    """
+    from scipy.special import gammaln
+
+    if D < 7:
+        raise ValueError("<Tr X^2> is infinite for N = 2 and D < 7")
+    t = np.linspace(-60, 60, 1601)
+    A, C = 1 + np.exp(t)[:, None], 1 / (1 + np.exp(t))
+    logh = ((D - 4) / 2 * np.log(A * C) + np.log(np.exp(t)[:, None] + 1 / (1 + np.exp(-t))) + 2 * t[:, None]  # a-c, (a-b) da
+            + np.log(C) + 2 * (t - np.logaddexp(0, t)))  # (b-c) dc
+    logq = np.log(A + C + A * C)
+    P = 1.5 * D
+    top, bottom = logh - (P + 1) / 2 * logq, logh - P / 2 * logq
+    m = bottom.max()
+    ratio = (np.exp(top - m) * (A + 1 + C)).sum() / np.exp(bottom - m).sum() / 4
+    return float(ratio * 2**0.5 * np.exp(gammaln((P + 1) / 2) - gammaln(P / 2)))
+
+
+def one_matrix_qm(N, coeffs, T, sites, points=500):
+    """Gauged quantum mechanics of one Hermitian matrix, L = N Tr( M'^2/2 + V(M) ), on the time lattice.
+
+    After integrating out the gauge field the eigenvalues are N free fermions, so everything follows from the
+    one-particle transfer matrix. Exact at finite N, temperature and lattice spacing.
+    """
+    c = np.trim_zeros(np.asarray(coeffs, dtype=float), "b")
+    V = np.polynomial.Polynomial(c)
+    a = 1 / (T * sites)
+    height = 10 + 25 * T / N
+    while True:
+        lo, hi, vmin = _range(V, height)
+        n = max(points, int(3 * (hi - lo) * (N / a) ** 0.5))
+        if n > 4000:
+            raise ValueError("the time step is too small for this grid")
+        x = np.linspace(lo, hi, n)
+        v = np.exp(-N * a / 2 * (V(x) - vmin))
+        w, f = np.linalg.eigh(v[:, None] * np.exp(-N / (2 * a) * (x[:, None] - x) ** 2) * v)
+        if (f[[0, -1], -N:] ** 2).max() < 1e-20:
+            break
+        height *= 2
+    w, f = w[::-1], f[:, ::-1]
+    # canonical occupation numbers of N fermions, from elementary symmetric polynomials of the level weights;
+    # logarithms because the weights span hundreds of orders of magnitude at low temperature
+    p = sites * np.log(np.maximum(w, 1e-300) / w[0])
+    keep = (w > w[0] * 1e-14) & (p > p[N - 1] - 45)
+    p, f = p[keep], f[:, keep]
+    e = np.full((len(p), N + 1), -np.inf)  # row i: log e_0..e_N of all levels except i
+    e[:, 0] = 0
+    for j, y in enumerate(p):
+        new = np.logaddexp(e[:, 1:], y + e[:, :-1])
+        new[j] = e[j, 1:]
+        e[:, 1:] = new
+    occ = p + e[:, N - 1]
+    occ = np.exp(occ - np.logaddexp(occ, e[:, N]))
+    rho = (f**2 @ occ) / N
+    mom = [float(rho @ x**k) for k in range(max(3, len(c)))]
+    return {"trX2": mom[2], "energy": float(sum((1 + k / 2) * ck * mom[k] for k, ck in enumerate(c) if k))}
