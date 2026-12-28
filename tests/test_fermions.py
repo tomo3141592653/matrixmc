@@ -263,3 +263,14 @@ def test_super_yang_mills_virial(D):
     m = mm.SuperYangMills(2, D, mass2=1.0)
     s = mm.sample(m, n=60, chains=64, warmup=100, seed=D, step_size=0.2)
     assert abs(s["virial"].value - 1) < 5 * s["virial"].error < 0.2
+
+
+@pytest.mark.parametrize("L, m, t", [(4, 0.375, 0.7), (3, 0.2, 2.1), (5, 0.6, 0.0)])
+def test_massive_determinant_without_matrices(L, m, t):
+    """X = 0 and a constant gauge field: half of the components propagate with 1 + am, half with 1 - am."""
+    op = AdjointFermion(9, L, 1.0, mass=m)
+    u = np.diag(np.exp(0.5j * t / L * np.array([1, -1])))
+    M = op.dense(np.zeros((1, L, 9, 2, 2), complex), np.broadcast_to(u, (1, L, 2, 2)))[0]
+    want = sum(4 * (L * np.log(r) + np.log(2 * np.cosh(L * np.log(r)) + 2 * np.cos(s)))
+               for r in (1 + m, 1 - m) for s in (0, 0, t, -t))
+    assert np.linalg.slogdet(M)[1] == pytest.approx(want, rel=1e-11)

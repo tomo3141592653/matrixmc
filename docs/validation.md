@@ -42,6 +42,21 @@ Done: free fermions on the lattice have no doublers; constant commuting matrices
 limit; C·M is antisymmetric for a charge conjugation matrix C; the zero-point energies of bosons and fermions cancel around the
 fuzzy-sphere vacua of the BMN model.
 
+BFSS with fermions against the lattice table of arXiv:1606.04951 (N = 16, 8 sites, T = 1.0, simple kinetic term, phase of the Pfaffian
+ignored in both; 8 chains of 365 trajectories, the first 30 discarded):
+
+| | matrixmc | 1606.04951 |
+|---|---|---|
+| E/N² | 4.719(46) | 4.719(11) |
+| Polyakov loop | 0.91742(23) | 0.91705(7) |
+| R² = Tr X²/N | 3.5132(19) | 3.5139(10) |
+| F² | 18.238(16) | 18.245(6) |
+
+R² includes 0.0029 that we added for the trace part of X, which the paper keeps and matrixmc removes.
+
+Free limit of BMN (N = 2, μ = 10, T = 5): E/N² is 27.5(14) for 4 sites and 27.9(24) for 6, exact on the same lattices 26.84 and 25.43.
+The errors are 5 to 9%, so this is a rough check. At X = 0 the determinant agrees with the closed formula to 11 digits (a test).
+
 Pseudofermions against the full determinant (N = 2, three matrices with mass 2, T = 1, 3 sites, two pairs of runs combined):
 
 | | rational | exact determinant |

@@ -48,6 +48,12 @@ gradient solver. The bosonic force, which is cheap, is integrated with a smaller
 On the time lattice D_t is a forward difference for half of the components and a backward difference for the other half. This removes
 the doublers. It treats the last two matrices differently from the others at finite lattice spacing.
 
+**The BMN energy has an error of first order in the lattice spacing a**, because the fermion mass m = 3μ/4 and the term that
+removes the doublers act in the same spinor components: at X = 0 half of the components have the energy ln(1 + am)/a and half
+-ln(1 - am)/a, and their zero-point energies do not cancel as in the continuum. In the free limit with N = 2, μ = 10 and T = 5
+the exact E/N² is 26.84, 24.56 and 23.01 for 4, 8 and 16 sites, and 21.11 in the continuum. Extrapolate in a before you
+compare a BMN energy with a continuum result.
+
 ## Flat directions
 
 Supersymmetry removes the force that holds commuting matrices together. In the supersymmetric integrals without masses the
