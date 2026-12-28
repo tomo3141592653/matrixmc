@@ -6,7 +6,7 @@ import functools
 import numpy as np
 from scipy.optimize import least_squares
 
-from ._linalg import to_numpy
+from ._linalg import to_numpy, total
 
 
 @functools.lru_cache(maxsize=None)
@@ -38,7 +38,7 @@ def rational_power(p, kappa, tol=1e-7):
 
 
 def _dot(a, b):
-    return (a.real * b.real + a.imag * b.imag).reshape(a.shape[0], -1).sum(1)
+    return total((a.real * b.real + a.imag * b.imag).reshape(a.shape[0], -1).sum(1))
 
 
 def multishift_cg(K, rhs, shifts, tol=1e-10, max_iter=20000, check_every=None, strict=True):

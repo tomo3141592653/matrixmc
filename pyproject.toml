@@ -25,6 +25,7 @@ Repository = "https://github.com/tomo3141592653/matrixmc"
 [project.optional-dependencies]
 torch = ["torch>=2.0"]
 examples = ["matplotlib", "jupyter", "torch>=2.0"]
+bootstrap = ["cvxpy>=1.4"]
 test = ["pytest"]
 
 [tool.hatch.build.targets.wheel]

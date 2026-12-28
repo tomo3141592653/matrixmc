@@ -6,8 +6,10 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ._linalg import (NumpyBackend, TorchBackend, expi, herm, random_hermitian, random_unitary,
-                      reunitarize, to_numpy, traceless)
+from . import _linalg
+from ._linalg import (NumpyBackend, TorchBackend, expi, herm, local, random_hermitian, random_unitary,
+                      reunitarize, to_numpy, total, traceless)
+from .distributed import _active
 from .models import Hermitian, Model, Unitary
 from .stats import _gamma, chains_disagree, Estimate, estimate
 
@@ -135,14 +137,14 @@ def _steps(length, eps):
 
 def random_momenta(model, chains, backend):
     return {
-        k: random_hermitian(backend, (chains, *f.shape), model.N,
-                            getattr(f, "traceless", False) or getattr(f, "special", False))
+        k: local(random_hermitian(backend, (chains, *f.shape), model.N,
+                                  getattr(f, "traceless", False) or getattr(f, "special", False)), 1)
         for k, f in model.fields.items()
     }
 
 
 def kinetic_energy(P):
-    return sum((p.real**2 + p.imag**2).reshape(p.shape[0], -1).sum(1) for p in P.values()) / 2
+    return total(sum((p.real**2 + p.imag**2).reshape(p.shape[0], -1).sum(1) for p in P.values())) / 2
 
 
 @dataclass
@@ -284,7 +286,16 @@ def sample(model: Model, n=1000, chains=8, warmup=None, seed=None, start=None, *
     else:
         state = initial_state(model, chains, xp, start)
     warmup = max(100, n // 4) if warmup is None else warmup
-    eps = step_size or 0.1
+    with _active(model, backend) as comm:
+        if comm:
+            state = {k: comm.local(v, 1).clone() for k, v in state.items()}
+        return _run(model, n, chains, warmup, state, xp, length, step_size or 0.1, target, integrator, keep_every, backend, progress)
+
+
+def _run(model, n, chains, warmup, state, xp, length, eps, target, integrator, keep_every, backend, progress):
+    if backend == "c":
+        from . import native
+    whole = lambda v: v if _linalg.COMM is None else _linalg.COMM.gather(v, 1)
     where = xp.torch.where if backend == "torch" else np.where
     exp = xp.torch.exp if backend == "torch" else np.exp
 
@@ -331,10 +342,10 @@ def sample(model: Model, n=1000, chains=8, warmup=None, seed=None, start=None, *
             data.setdefault(k, []).append(to_numpy(v))
         if keep_every and it % keep_every == keep_every - 1:
             for k in configs:
-                configs[k].append(to_numpy(state[k]))
+                configs[k].append(to_numpy(whole(state[k])))
         if progress and (it + 1) % max(1, n // 10) == 0:
             print(f"{it + 1}/{n} trajectories, acceptance {acc * n / (it + 1):.2f}", flush=True)
     return Samples(model, {k: np.array(v) for k, v in data.items()},
                    {k: np.array(v) for k, v in configs.items()} if keep_every else {},
-                   acc, estimate(np.array(boltz)), eps, _steps(length, eps), state, xp.get_state(),
+                   acc, estimate(np.array(boltz)), eps, _steps(length, eps), {k: whole(v) for k, v in state.items()}, xp.get_state(),
                    length, integrator, backend, longest)

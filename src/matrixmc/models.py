@@ -13,7 +13,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ._linalg import dag, eye_like, herm, is_torch, norm2, roll, to_numpy, trace
+from . import _linalg
+from ._linalg import dag, eye_like, herm, is_torch, norm2, roll, to_numpy, total, trace
 
 
 @dataclass(frozen=True)
@@ -300,7 +301,7 @@ class GaugedQM(Model):
             K = K + g2 * (RR + bwd(L))
         p = self._parts(X)
         S = N / (2 * a) * (X.conj() * K).real.sum((-1, -2, -3, -4))
-        S = S + N * a * (p["S4"] + p["S3"] + p["S2"] + p["W"]).sum(-1)
+        S = total(S + N * a * (p["S4"] + p["S3"] + p["S2"] + p["W"]).sum(-1))
         F = {"X": N / a * K + N * a * p["F"]}
         if self.gauged:
             J = 2 * g1 * (R @ X)  # J - J^+ is the sum of [transported, other end]
@@ -317,16 +318,17 @@ class GaugedQM(Model):
         F = self.action_and_force(state)[1]["X"]
         dof = self.D * self.sites * (N**2 - self.traceless)
         # E = <V + X.V'/2> by the virial theorem
-        E = ((3 * S4 + 2.5 * p["S3"] + 2 * p["S2"] + p["WE"]) / N).mean(-1)
+        mean = lambda v: total(v.sum(-1)) / self.sites
+        E = mean((3 * S4 + 2.5 * p["S3"] + 2 * p["S2"] + p["WE"]) / N)
         out = {
             "energy": E,
-            "trX2": norm2(X).sum(-1).mean(-1) / N,
-            "virial": (X.conj() * F).real.sum((-1, -2, -3, -4)) / dof,
+            "trX2": mean(norm2(X).sum(-1)) / N,
+            "virial": total((X.conj() * F).real.sum((-1, -2, -3, -4))) / dof,
         }
         if self.gauged:
             out["polyakov"] = abs(trace(holonomy(state["U"]))) / N
         if self.commutator and self.D > 1:
-            out["trF2"] = 4 * S4.mean(-1) / N
+            out["trF2"] = 4 * mean(S4) / N
         return out
 
     def exact(self):
@@ -422,18 +424,19 @@ class SuperQM(GaugedQM):
         bosonic, p = GaugedQM.action_and_force(self, state)[0], self.V.parts(X)
         # The energy is the derivative of the lattice action with respect to log(a) at fixed X / sqrt(a), times T.
         # The virial theorem for X replaces the Yukawa term.
-        local = {k: N * self.a * p[k].sum(-1) for k in ("S2", "S3") if not isinstance(p.get(k, 0.0), float)}
-        total = 1.5 * self.D * self.sites * (N**2 - 1) - 3 * bosonic + 2 * local.get("S2", 0.0) + local.get("S3", 0.0)
+        local = {k: N * self.a * total(p[k].sum(-1)) for k in ("S2", "S3") if not isinstance(p.get(k, 0.0), float)}
+        energy = 1.5 * self.D * self.sites * (N**2 - 1) - 3 * bosonic + 2 * local.get("S2", 0.0) + local.get("S3", 0.0)
         if self.fermion.mass:
-            total = total + (self.pseudo.mass_term(X, U) if self.pseudo else self.fermion.mass_term(X, U))
+            energy = energy + (self.pseudo.mass_term(X, U) if self.pseudo else self.fermion.mass_term(X, U))
+        mean = lambda v: total(v.sum(-1)) / self.sites
         out = {
-            "energy": self.T * total / N**2,
-            "trX2": norm2(X).sum(-1).mean(-1) / N,
-            "trF2": 4 * p["S4"].mean(-1) / N,
+            "energy": self.T * energy / N**2,
+            "trX2": mean(norm2(X).sum(-1)) / N,
+            "trF2": 4 * mean(p["S4"]) / N,
             "polyakov": abs(trace(holonomy(U))) / N,
         }
         if self.V.myers:
-            out["myers"] = p["S3"].mean(-1) / (N * 2 * self.V.myers)  # (i/3) eps_abc Tr Xa Xb Xc / N
+            out["myers"] = mean(p["S3"]) / (N * 2 * self.V.myers)  # (i/3) eps_abc Tr Xa Xb Xc / N
         return out
 
     def exact(self):
@@ -513,6 +516,11 @@ def holonomy(U):
     W = U[:, 0]
     for t in range(1, U.shape[1]):
         W = W @ U[:, t]
+    if _linalg.COMM is not None:
+        parts = _linalg.COMM.gather(W[:, None], 1)
+        W = parts[:, 0]
+        for k in range(1, parts.shape[1]):
+            W = W @ parts[:, k]
     return W
 
 

@@ -56,7 +56,23 @@ def traceless(a):
     return a - (trace(a) / a.shape[-1])[..., None, None] * eye_like(a)
 
 
+COMM = None  # set while the time lattice is shared among processes, see distributed.py
+
+
+def total(a):
+    """Sum over the processes of a quantity that has been summed over the sites of this one."""
+    return a if COMM is None else COMM.total(a)
+
+
+def local(a, axis):
+    """The sites of this process, from an array for all sites."""
+    return a if COMM is None else COMM.local(a, axis)
+
+
 def roll(a, shift, axis):
+    """Shift along the time axis."""
+    if COMM is not None:
+        return COMM.roll(a, shift, axis)
     if is_torch(a):
         return a.roll(shift, axis)
     return np.roll(a, shift, axis)

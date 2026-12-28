@@ -16,7 +16,7 @@ import functools
 
 import numpy as np
 
-from ._linalg import dag, herm, is_torch, roll, traceless
+from ._linalg import dag, herm, is_torch, local, roll, total, traceless
 from .rational import multishift_cg, rational_power
 
 _PAULI = [np.array(m, dtype=complex) for m in ([[0, 1], [1, 0]], [[0, -1j], [1j, 0]], [[1, 0], [0, -1]], [[1, 0], [0, 1]])]
@@ -67,11 +67,11 @@ class AdjointFermion:
         return self._cache[key]
 
     def fwd(self, f, b):
-        s = self._const("sign", f)[:, None, None, None]
+        s = local(self._const("sign", f), 0)[:, None, None, None]
         return s * (b["V"] @ roll(f, -1, -4) @ b["Vd"])
 
     def bwd(self, f, b):
-        s = self._const("sign", f)[:, None, None, None]
+        s = local(self._const("sign", f), 0)[:, None, None, None]
         return roll(s * (b["Vd"] @ f @ b["V"]), 1, -4)
 
     def _yukawa(self, f, b):
@@ -373,7 +373,7 @@ class PseudoFermion:
         op, N = self.op, X.shape[-1]
         shape = (X.shape[0], op.sites, op.n, N, N)
         K = self._K(op.prepare(X, U))
-        eta = traceless((backend.normal(shape) + 1j * backend.normal(shape)) / 2**0.5)
+        eta = traceless(local((backend.normal(shape) + 1j * backend.normal(shape)) / 2**0.5, 1))
         # power iteration underestimates; the margin also covers the change along a trajectory
         self.bound = 2.0 ** np.ceil(np.log2(1.5 * self._largest(K, eta)))
         v, c, x = self._power(K, self.p / 2, eta, self.tol, self.cg_tol, "heat bath")
@@ -418,11 +418,11 @@ def _torch():
 
 
 def _norm2(v):
-    return (v.real**2 + v.imag**2).reshape(v.shape[0], -1).sum(1)
+    return total((v.real**2 + v.imag**2).reshape(v.shape[0], -1).sum(1))
 
 
 def _inner(a, b):
-    return (a.real * b.real + a.imag * b.imag).reshape(a.shape[0], -1).sum(1)
+    return total((a.real * b.real + a.imag * b.imag).reshape(a.shape[0], -1).sum(1))
 
 
 def _weights(c, x):
