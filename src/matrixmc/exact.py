@@ -242,3 +242,65 @@ def polarized_ikkt(N, omega):
 
     e = 1e-4 * omega
     return float((log_z(omega + e) - log_z(omega - e)) / (2 * e))
+
+
+def gross_witten_complex(N, b1, b2):
+    """U(N) integral with S = -(N/2)(b1 Tr U + b2 Tr U^-1): <tr U>, <tr U^-1>, tr = Tr/N. Any complex b1, b2 != 0."""
+    from scipy.special import iv
+
+    j = np.arange(N)
+    k = j[:, None] - j
+
+    def ratio(shift):  # <Tr U> from the Toeplitz determinant det I_{j-k}(z), z = N sqrt(b1 b2)
+        z = N * np.sqrt(complex(b1 * b2))
+        T = iv(k, z)
+        dT = (iv(k - 1, z) + iv(k + 1, z)) / 2
+        return np.trace(np.linalg.solve(T, dT)) * shift
+
+    root = np.sqrt(complex(b1 * b2))
+    # d log Z / d b1 = (N/2) <Tr U>, and Z depends on b1 b2 only
+    return {"trU": complex(ratio(root / b1) / N), "trUinv": complex(ratio(root / b2) / N)}
+
+
+def yang_mills_su2_complex(D, c0, c1, m0, m1, points=70):
+    """SU(2) Yang-Mills integral with one special matrix: <tr X_1^2> and sum_{a>1} <tr X_a^2>, tr = Tr/N, D >= 4.
+
+    S = 2 Tr(-1/4 sum c_ab [Xa,Xb]^2 + 1/2 m_a Xa^2) with c = c0 for pairs with X_1 and c1 for the others, masses m0 and m1.
+    Done as an integral over the eigenvalues of the 3 x 3 matrix sum_{a>1} x_a x_a^T, on a rotated contour.
+    """
+    d = D - 1
+    if d < 3:
+        raise ValueError("needs D >= 4")
+    # rays x e^{i t} on which the quadratic and the quartic part both decay and the Gaussian integral over X_1 has no zero
+    best = None
+    for t in np.linspace(-np.pi / 2, np.pi / 2, 721):
+        r = np.exp(1j * t)
+        q, l = (c1 * r * r).real / abs(c1), (m1 * r).real / abs(m1)
+        gap = np.pi - abs(np.angle(c0 * r / m0))
+        # the contour must be reachable from t = 0 with decaying weight
+        path = np.exp(1j * np.linspace(0, t, 50))
+        ok = ((c1 * path**2).real >= -1e-12 * abs(c1)).all() and ((m1 * path).real >= -1e-12 * abs(m1)).all() \
+            and (abs(np.angle(c0 * path / m0)) < np.pi - 1e-3).all()
+        s = min(q, l, gap)
+        if ok and (best is None or s > best[0]):
+            best = s, t
+    if best is None or best[0] <= 0:
+        raise ValueError("no convergent contour for these couplings")
+    rot = np.exp(1j * best[1])
+    m, c = (m1 * rot).real, (c1 * rot * rot).real
+    x, w = np.polynomial.legendre.leggauss(points)
+    x, w = (x + 1) / 2, w / 2
+    top = (40 / m) ** 0.5
+    u, wu = top * x, top * w * 2 * top * x  # s = u^2
+    s1, s2, s3 = np.meshgrid(u**2, u**2, u**2, indexing="ij")
+    W = wu[:, None, None] * wu[:, None] * wu
+    l3, l2, l1 = s3, s3 + s2, s3 + s2 + s1
+    tr = rot * (l1 + l2 + l3)
+    logw = np.log((l1 * l2 * l3)) * (d - 4) / 2 + np.log(s1 * s2 * (s1 + s2)) \
+        - 2 * (c1 * rot * rot * (l1 * l2 + l2 * l3 + l1 * l3) + m1 * tr / 2)
+    g = [m0 + 2 * c0 * (tr - rot * l) for l in (l1, l2, l3)]
+    logw = logw - sum(np.log(q / m0) for q in g) / 2
+    f = W * np.exp(logw)
+    z = f.sum()
+    # X_1 is Gaussian with precision 2 g_k in direction k
+    return complex((f * sum(1 / (2 * q) for q in g)).sum() / z / 2), complex((f * tr).sum() / z / 2)

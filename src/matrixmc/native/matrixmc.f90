@@ -1,0 +1,64 @@
+! Fortran interface to matrixmc.c. Compile matrixmc.c with a C compiler and link it with this module.
+!
+! X(N, N, D, sites) and U(N, N, sites) are complex(c_double_complex). The C code stores matrices row by row, so
+! X(j, i, a, t) here is element (i, j) of the matrix. For all traces and the action this makes no difference if the
+! convention is the same for all matrices, except that the cubic term changes its sign.
+module matrixmc
+  use, intrinsic :: iso_c_binding
+  implicit none
+
+  type, bind(c) :: mmc_model
+    integer(c_int32_t) :: n, d, sites
+    integer(c_int32_t) :: gauged = 1, traceless = 1
+    real(c_double) :: a = 1, g0 = 2, g1 = -1, g2 = 0, myers = 0
+    real(c_double) :: scale_x = 1, scale_u = 1
+    type(c_ptr) :: mass2
+  end type
+
+  interface
+    function mmc_action_force(m, x, u, fx, fu) bind(c) result(s)
+      import
+      type(mmc_model), intent(in) :: m
+      complex(c_double_complex), intent(in) :: x(*), u(*)
+      complex(c_double_complex), intent(out) :: fx(*), fu(*)
+      real(c_double) :: s
+    end function
+    function mmc_integrate(m, x, u, px, pu, eps, steps) bind(c) result(s)
+      import
+      type(mmc_model), intent(in) :: m
+      complex(c_double_complex), intent(inout) :: x(*), u(*), px(*), pu(*)
+      real(c_double), value :: eps
+      integer(c_int32_t), value :: steps
+      real(c_double) :: s
+    end function
+    subroutine mmc_seed(state, seed) bind(c)
+      import
+      integer(c_int64_t), intent(out) :: state(4)
+      integer(c_int64_t), value :: seed
+    end subroutine
+    function mmc_hmc(m, x, u, eps, steps, n, state, obs) bind(c) result(accepted)
+      import
+      type(mmc_model), intent(in) :: m
+      complex(c_double_complex), intent(inout) :: x(*), u(*)
+      real(c_double), value :: eps
+      integer(c_int32_t), value :: steps, n
+      integer(c_int64_t), intent(inout) :: state(4)
+      real(c_double), intent(out) :: obs(4, *)
+      integer(c_int32_t) :: accepted
+    end function
+  end interface
+
+contains
+
+  ! Bosonic BFSS or BMN-type model at temperature T with the step sizes used by the Python package.
+  function gauged_qm(n, d, sites, t, mass2, myers) result(m)
+    integer, intent(in) :: n, d, sites
+    real(c_double), intent(in) :: t, myers
+    real(c_double), intent(in), target :: mass2(d)  ! must stay allocated while the model is used
+    type(mmc_model) :: m
+    m%n = n; m%d = d; m%sites = sites
+    m%a = 1 / (t * sites); m%myers = myers
+    m%scale_x = 1 / sqrt(n * m%a); m%scale_u = sqrt(m%a / n)
+    m%mass2 = c_loc(mass2)
+  end function
+end module

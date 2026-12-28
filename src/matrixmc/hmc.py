@@ -15,11 +15,11 @@ OMELYAN = 0.1931833275037836
 
 
 def _backend(name, seed, device):
-    if name == "numpy":
+    if name in ("numpy", "c"):
         return NumpyBackend(seed)
     if name == "torch":
         return TorchBackend(seed, device)
-    raise ValueError(f"backend must be 'numpy' or 'torch', not {name!r}")
+    raise ValueError(f"backend must be 'numpy', 'c' or 'torch', not {name!r}")
 
 
 def initial_state(model: Model, chains, backend, start="cold"):
@@ -244,8 +244,9 @@ def sample(model: Model, n=1000, chains=8, warmup=None, seed=None, start=None, *
     least 100) to the acceptance ``target`` (default 0.8, or 0.97 where the matrices have heavy tails, because a
     larger step cannot enter the tail) and then frozen; with ``warmup=0`` it is used as it is.
     ``length`` is the mean trajectory length (default 1); each trajectory is up to 20% shorter or longer, which
-    avoids periodic orbits. ``integrator`` is "omelyan" (default) or "leapfrog", ``backend`` "numpy" or "torch",
-    ``device`` "cpu" (default) or "cuda".
+    avoids periodic orbits. ``integrator`` is "omelyan" (default) or "leapfrog", ``backend`` "numpy", "c" or "torch",
+    ``device`` "cpu" (default) or "cuda". "c" gives the same chains as "numpy" up to rounding and is faster for small N; it
+    supports the bosonic :class:`YangMills` and :class:`GaugedQM` models and compiles a C file on first use.
 
     ``start`` is "cold" (default for most models), "hot", a dictionary of arrays with a chain axis in front, or a previous :class:`Samples` to
     continue from. Then warmup defaults to 0, the settings and the random stream are taken over, and the result
@@ -262,12 +263,19 @@ def sample(model: Model, n=1000, chains=8, warmup=None, seed=None, start=None, *
     if device is None:  # continue where the previous run was
         device = next((str(v.device) for v in prev.state.values() if hasattr(v, "detach")), "cpu") if prev else "cpu"
     xp = _backend(backend, seed, device)
+    if backend == "c":
+        from . import native
+
+        if not native.supports(model) or integrator != "omelyan":
+            raise ValueError('backend="c" supports YangMills and GaugedQM (BFSS, BMN) without fermions or a potential, '
+                             'with integrator="omelyan"')
+        native.library()
     if prev:
         warmup = 0 if warmup is None else warmup
         step_size = step_size or prev.step_size
         start = prev.state
         if seed is None:
-            if backend != prev.backend:
+            if "torch" in (backend, prev.backend) and backend != prev.backend:
                 raise ValueError(f"the run used backend={prev.backend!r}; pass a new seed to continue with {backend!r}")
             xp.set_state(prev.rng_state)
     if isinstance(start, dict):
@@ -293,7 +301,10 @@ def sample(model: Model, n=1000, chains=8, warmup=None, seed=None, start=None, *
         steps = _steps(tau, eps)
         H0 = S + kinetic_energy(P)
         with np.errstate(over="ignore", invalid="ignore"):
-            new, P, S1, F1 = integrate(model, state, P, tau / steps, steps, F, integrator)
+            if backend == "c":
+                new, P, S1, F1 = native.integrate(model, state, P, tau / steps, steps)
+            else:
+                new, P, S1, F1 = integrate(model, state, P, tau / steps, steps, F, integrator)
             if model.separate_action:
                 S1 = model.action(new)
             dH = S1 + kinetic_energy(P) - H0
