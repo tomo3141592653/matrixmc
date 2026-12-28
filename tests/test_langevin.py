@@ -3,7 +3,7 @@ import pytest
 
 import matrixmc as mm
 from matrixmc import exact
-from matrixmc.langevin import (ComplexGrossWitten, ComplexPolarizedIKKT, ComplexYangMills, LangevinSamples,
+from matrixmc.complex_langevin import (ComplexGrossWitten, ComplexPolarizedIKKT, ComplexYangMills, LangevinSamples,
                                LorentzianYangMills, _cool, _expi, _imaginary_norm)
 
 
