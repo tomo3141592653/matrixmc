@@ -1,7 +1,8 @@
 # matrixmc
 
-Monte Carlo for matrix models in Python: Yang–Mills (bosonic IKKT), BFSS and BMN at finite temperature,
-Eguchi–Kawai, fuzzy spheres, and one-, two- and many-matrix models.
+Matrix models in Python: Monte Carlo for Yang–Mills and IKKT integrals, BFSS and BMN at finite temperature and Eguchi–Kawai,
+with and without fermions, for fuzzy spheres, and for one-, two- and many-matrix models. Complex Langevin for complex actions, energy levels
+from the Hamiltonian and bootstrap bounds are included. [What it can and cannot do](#what-it-can-and-cannot-do) is listed below.
 
 ```python
 import matrixmc as mm
@@ -132,6 +133,9 @@ The code was written from the formulas in these papers.
 * E. Berkowitz et al., *Precision lattice test of the gauge/gravity duality at large-N*, arXiv:1606.04951
 * S. Pateloudis et al., *Precision test of gauge/gravity duality in D0-brane matrix model at low temperature*, arXiv:2210.04881
 * S. Komatsu, A. Martina, J. Penedones, A. Vuignier, X. Zhao, *Einstein gravity from a matrix integral, Part II*, arXiv:2411.18678
+* K. Nagata, J. Nishimura, S. Shimasaki, *Argument for justification of the complex Langevin method and the condition for correct convergence*, arXiv:1606.07627
+* P. D. Anderson, M. Kruczenski, *Loop equations and bootstrap methods in the lattice*, arXiv:1612.08140
+* H. W. Lin, *Bootstraps to strings: solving random matrix models with positivity*, arXiv:2002.08387
 * U. Wolff, *Monte Carlo errors with less errors*, hep-lat/0306017
 
 We compared results with M. Hanada's public
