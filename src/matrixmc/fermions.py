@@ -7,7 +7,8 @@ backward difference on the other half:
     M = (D_+ + D_-)/2 + A (D_+ - D_-)/2 + a gamma_a [X_a, .],      A = i gamma_{D-1} gamma_D,
 
 which removes the doublers and keeps M antisymmetric as a bilinear form. The matrices X_{D-1} and X_D are treated
-differently from the others at finite lattice spacing. The Pfaffian has absolute value |det M|^(1/2).
+differently from the others at finite lattice spacing. A mass m adds  -a m i gamma_1 gamma_2 gamma_3  (D = 9; the BMN
+model has m = 3 mu / 4). The Pfaffian has absolute value |det M|^(1/2).
 """
 from __future__ import annotations
 
@@ -39,9 +40,12 @@ def gamma_matrices(D):
 class AdjointFermion:
     """The operator M and its derivatives. Fields have shape ``(..., sites, 2(D-1), N, N)``."""
 
-    def __init__(self, D, sites, a, kinetic="simple", antiperiodic=True):
-        self.D, self.sites, self.a = D, sites, a
+    def __init__(self, D, sites, a, kinetic="simple", antiperiodic=True, mass=0.0):
+        self.D, self.sites, self.a, self.mass = D, sites, a, mass
         self.gamma = gamma_matrices(D)
+        if mass and D != 9:
+            raise ValueError("the fermion mass needs D = 9")
+        self.G3 = -1j * self.gamma[0] @ self.gamma[1] @ self.gamma[2] if D == 9 else None
         self.A = np.diag(1j * self.gamma[D - 2] @ self.gamma[D - 1]).real.copy()
         self.c = DIFFERENCE[kinetic]
         self.sign = np.ones(sites)
@@ -70,7 +74,7 @@ class AdjointFermion:
         return roll(s * (b["Vd"] @ f @ b["V"]), 1, -4)
 
     def _yukawa(self, f, b):
-        # a gamma_a [X_a, f], a Hermitian operator
+        # a (gamma_a [X_a, f] + mass term), a Hermitian operator; prepare puts the mass into G
         *lead, n, N, _ = f.shape
         left = (b["G"] @ f.reshape(*lead, n * N, N)).reshape(f.shape)
         # f X with spinor contraction: transpose colour so that the same product can be used
@@ -87,8 +91,13 @@ class AdjointFermion:
             flat = g.reshape(self.D, n * n).swapaxes(0, 1) @ Y.reshape(*Y.shape[:-2], N * N)
             return flat.reshape(*Y.shape[:-3], n, n, N, N).swapaxes(-3, -2).reshape(*Y.shape[:-3], n * N, n * N)
 
-        V = U[..., None, :, :]
-        return {"G": block(X), "GT": block(X.swapaxes(-1, -2)), "V": V, "Vd": dag(V)}
+        V, G = U[..., None, :, :], block(X)
+        if self.mass:
+            i = np.arange(N)
+            G = G.reshape(*X.shape[:-3], n, N, n, N)
+            G[..., :, i, :, i] += self.mass * self._const("G3", X)
+            G = G.reshape(*X.shape[:-3], n * N, n * N)
+        return {"G": G, "GT": block(X.swapaxes(-1, -2)), "V": V, "Vd": dag(V)}
 
     def _hop(self, f, b, dagger):
         c0, c1, c2 = self.c
@@ -162,6 +171,19 @@ class AdjointFermion:
         FX, FU = self.force(left, right, self.prepare(X[:, None], U[:, None]))
         return logdet, phase, FX.sum(1), FU.sum(1)
 
+    def mass_term(self, X, U):
+        """The derivative of -1/2 log |det M| with respect to log(mass) (dense)."""
+        M = self.dense(X, U)
+        n, N, size = 2 * (self.D - 1), X.shape[-1], M.shape[-1]
+        e = np.eye(size, dtype=complex).reshape(size, self.sites, n, N, N)
+        dM = self.mass_vertex(e).reshape(size, size).T
+        return -np.trace(np.linalg.solve(M, np.broadcast_to(dM, M.shape)), axis1=1, axis2=2).real / 2
+
+    def mass_vertex(self, f):
+        """The derivative of M f with respect to log(mass)."""
+        *lead, n, N, _ = f.shape
+        return self.a * self.mass * (self._const("G3", f) @ f.reshape(*lead, n, N * N)).reshape(f.shape)
+
 
 class PseudoFermion:
     """|det M|^(1/2) = det(M^+ M)^(1/4) as a Gaussian integral over bosonic fields phi, for the rational HMC.
@@ -225,6 +247,13 @@ class PseudoFermion:
         b = {k: a[:, None] for k, a in b.items()}
         FX, FU = self.op.force(_weights(-2 * c, x) * self.op.apply(x, b), x, b)
         return to(FX.sum(1), kind), to(FU.sum(1), kind)
+
+    def mass_term(self, X, U):
+        """The derivative of the action with respect to log(mass)."""
+        b = self.op.prepare(X, U)
+        _, c, x = self._power(self._K(b), -0.25, self.phi, self.tol, self.cg_tol, "action")
+        y = self.op.apply(x, {k: a[:, None] for k, a in b.items()})
+        return _inner(_weights(-2 * c, x) * y, self.op.mass_vertex(x))
 
 
 def _torch():

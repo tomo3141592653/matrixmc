@@ -167,3 +167,53 @@ def _logdet_momentum(op, X, U):
     p = np.pi * (2 * np.arange(L) + 1) / L
     blocks = np.einsum("pt,itj->pij", np.exp(-1j * p[:, None] * t), row)
     return np.linalg.slogdet(blocks)[1].sum()
+
+
+@pytest.mark.parametrize("N", [2, 3])
+def test_zero_point_energy_of_fuzzy_spheres(N):
+    # The classical vacua of the BMN model are supersymmetric: the frequencies of the bosons and of the fermions around
+    # a fuzzy sphere have equal sums. This fixes the sign of the fermion mass relative to the Myers term.
+    import matrixmc as mm
+
+    mu = 1.3
+    m = mm.BMN(N, mu, fermions="exact", sites=3)
+    X = mm.fuzzy_spheres(m, [N])["X"][0, 0]
+    basis = np.zeros((N * N, N, N), complex)
+    for k, (i, j) in enumerate(np.ndindex(N, N)):
+        basis[k, i, j] += 0.5 if i == j else (1 if i < j else 1j) / 2
+        basis[k] += basis[k].conj().T
+        basis[k] /= np.linalg.norm(basis[k])
+    dirs = np.zeros((9 * N * N, 9, N, N), complex)
+    for d in range(9):
+        dirs[d * N * N:(d + 1) * N * N, d] = basis
+    e = 1e-4
+    F = lambda s: m.V.parts(X + s * dirs)["F"]
+    H = np.einsum("bdij,cdji->bc", (F(e) - F(-e)) / 2 / e, dirs).real
+    w = np.linalg.eigvalsh((H + H.T) / 2)
+    assert w.min() > -1e-6
+    bosons = np.sqrt(np.clip(w, 0, None)).sum()
+    op = m.fermion
+    size = 16 * N * N
+    f = np.eye(size, dtype=complex).reshape(size, 1, 16, N, N)
+    h = op._yukawa(f, op.prepare(X[None, None], np.eye(N)[None, None] + 0j)).reshape(size, size) / op.a
+    assert np.allclose(h, h.conj().T)
+    assert abs(np.linalg.eigvalsh(h)).sum() / 2 == pytest.approx(bosons, rel=1e-3)
+
+
+def test_mass_term():
+    from matrixmc.fermions import PseudoFermion
+
+    xp, X, U, *_ = fields(9, L=3, N=2, C=2)
+    X = 0.5 * X
+    ld = lambda m: AdjointFermion(9, 3, 0.3, mass=m).log_det(X, U)[0]
+    op = AdjointFermion(9, 3, 0.3, mass=1.5)
+    e = 1e-3
+    assert np.allclose(op.mass_term(X, U), -(ld(1.5 * (1 + e)) - ld(1.5 * (1 - e))) / 4 / e, rtol=1e-5)
+    pf = PseudoFermion(op)
+    pf.refresh(X, U, xp)
+    S = []
+    for m in (1.5 * (1 + e), 1.5 * (1 - e)):
+        pf.op = AdjointFermion(9, 3, 0.3, mass=m)
+        S.append(pf.action(X, U))
+    pf.op = op
+    assert np.allclose(pf.mass_term(X, U), (S[0] - S[1]) / 2 / e, rtol=1e-4)

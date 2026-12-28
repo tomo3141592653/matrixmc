@@ -68,8 +68,11 @@ def _checked(model, start, xp):
     return out
 
 
-def _forces(model, state):
-    S, F = model.action_and_force(state)
+def _forces(model, state, fast=False):
+    if model.fast_steps:
+        S, F = None, (model.fast_force if fast else model.slow_force)(state)
+    else:
+        S, F = model.action_and_force(state)
     for k, f in model.fields.items():
         if getattr(f, "traceless", False) or getattr(f, "special", False):
             F[k] = traceless(F[k])
@@ -88,6 +91,21 @@ def _kick(model, P, F, eps):
     return {k: P[k] - eps * f.scale * F[k] for k, f in model.fields.items()}
 
 
+def _move(model, state, P, eps):
+    """The drift of the outer integrator: free, or an inner Omelyan integrator with the cheap part of the force."""
+    if not model.fast_steps:
+        return _drift(model, state, P, eps), P
+    h = eps / model.fast_steps
+    F = _forces(model, state, True)[1]
+    for i in range(model.fast_steps):
+        P = _kick(model, P, F, OMELYAN * h * (1 if i == 0 else 2))
+        state = _drift(model, state, P, h / 2)
+        P = _kick(model, P, _forces(model, state, True)[1], (1 - 2 * OMELYAN) * h)
+        state = _drift(model, state, P, h / 2)
+        F = _forces(model, state, True)[1]
+    return state, _kick(model, P, F, OMELYAN * h)
+
+
 def integrate(model, state, P, eps, steps, F=None, integrator="omelyan"):
     """Molecular dynamics. Returns the new state, momenta, action and force."""
     if F is None:
@@ -95,15 +113,15 @@ def integrate(model, state, P, eps, steps, F=None, integrator="omelyan"):
     if integrator == "leapfrog":
         for _ in range(steps):
             P = _kick(model, P, F, eps / 2)
-            state = _drift(model, state, P, eps)
+            state, P = _move(model, state, P, eps)
             S, F = _forces(model, state)
             P = _kick(model, P, F, eps / 2)
     elif integrator == "omelyan":
         for _ in range(steps):
             P = _kick(model, P, F, OMELYAN * eps)
-            state = _drift(model, state, P, eps / 2)
+            state, P = _move(model, state, P, eps / 2)
             P = _kick(model, P, _forces(model, state)[1], (1 - 2 * OMELYAN) * eps)
-            state = _drift(model, state, P, eps / 2)
+            state, P = _move(model, state, P, eps / 2)
             S, F = _forces(model, state)
             P = _kick(model, P, F, OMELYAN * eps)
     else:
@@ -221,14 +239,15 @@ def load(path, model) -> Samples:
 
 
 def sample(model: Model, n=1000, chains=8, warmup=None, seed=None, start="cold", *, length=None, step_size=None,
-           target=None, integrator=None, keep_every=None, backend=None, device="cpu", progress=False) -> Samples:
+           target=None, integrator=None, keep_every=None, backend=None, device=None, progress=False) -> Samples:
     """Draw ``n`` trajectories in each of ``chains`` independent chains.
 
     ``step_size`` (0.1 if not given) is only the first guess: it is tuned during ``warmup`` (default n//4, at
     least 100) to the acceptance ``target`` (default 0.8, or 0.97 where the matrices have heavy tails, because a
     larger step cannot enter the tail) and then frozen; with ``warmup=0`` it is used as it is.
     ``length`` is the mean trajectory length (default 1); each trajectory is up to 20% shorter or longer, which
-    avoids periodic orbits. ``integrator`` is "omelyan" (default) or "leapfrog", ``backend`` "numpy" or "torch".
+    avoids periodic orbits. ``integrator`` is "omelyan" (default) or "leapfrog", ``backend`` "numpy" or "torch",
+    ``device`` "cpu" (default) or "cuda".
 
     ``start`` is "cold", "hot", a dictionary of arrays with a chain axis in front, or a previous :class:`Samples` to
     continue from. Then warmup defaults to 0, the settings and the random stream are taken over, and the result
@@ -241,6 +260,8 @@ def sample(model: Model, n=1000, chains=8, warmup=None, seed=None, start="cold",
     length = length or (prev.length if prev else 1.0)
     integrator = integrator or (prev.integrator if prev else "omelyan")
     backend = backend or (prev.backend if prev else "numpy")
+    if device is None:  # continue where the previous run was
+        device = next((str(v.device) for v in prev.state.values() if hasattr(v, "detach")), "cpu") if prev else "cpu"
     xp = _backend(backend, seed, device)
     if prev:
         warmup = 0 if warmup is None else warmup

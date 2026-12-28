@@ -40,6 +40,7 @@ class Model:
     N: int
     fields: dict
     target: float = 0.8  # acceptance the step size is tuned to
+    fast_steps = 0  # > 0: slow_force is the expensive part of the force, fast_force the rest, integrated in smaller steps
     separate_action = False  # True: action_and_force returns no action, which is computed once per trajectory
 
     def action_and_force(self, state):
@@ -359,22 +360,35 @@ class SuperQM(GaugedQM):
     ``fermions="exact"`` computes the determinant of the full matrix, of size 2(D-1) sites N^2: slow, for small
     systems and for checks.
 
+    For D = 9, ``mass2``, ``myers`` (see :class:`GaugedQM`) and ``fermion_mass`` give the BMN model; :func:`BMN` sets them.
+
     The matrices can escape along commuting directions at finite N; watch ``trX2``.
     """
 
     def __init__(self, N, D=9, T=1.0, sites=8, kinetic="simple", antiperiodic=True, fermions="rational",
-                 condition=1e5, single=False):
-        super().__init__(N, D=D, T=T, sites=sites, kinetic=kinetic)
+                 condition=1e5, single=False, mass2=0.0, myers=0.0, fermion_mass=0.0):
+        super().__init__(N, D=D, T=T, sites=sites, kinetic=kinetic, mass2=mass2, myers=myers)
         from .fermions import AdjointFermion, PseudoFermion
 
         if fermions not in ("rational", "exact"):
             raise ValueError("fermions must be 'rational' or 'exact'")
-        self.fermion = AdjointFermion(D, sites, self.a, kinetic, antiperiodic)
+        self.fermion = AdjointFermion(D, sites, self.a, kinetic, antiperiodic, fermion_mass)
         self.pseudo = PseudoFermion(self.fermion, condition, single=single) if fermions == "rational" else None
 
     @property
     def separate_action(self):
         return self.pseudo is not None
+
+    @property
+    def fast_steps(self):
+        return 3 if self.pseudo else 0
+
+    def slow_force(self, state):
+        FX, FU = self.pseudo.force(state["X"], state["U"])
+        return {"X": FX, "U": FU}
+
+    def fast_force(self, state):
+        return GaugedQM.action_and_force(self, state)[1]
 
     def action(self, state):
         if self.pseudo is None:
@@ -397,38 +411,48 @@ class SuperQM(GaugedQM):
     def action_and_force(self, state):
         S, F = super().action_and_force(state)
         if self.pseudo:  # the action is computed separately, see separate_action
-            FX, FU = self.pseudo.force(state["X"], state["U"])
-            return None, {"X": F["X"] + FX, "U": F["U"] + FU}
+            G = self.slow_force(state)
+            return None, {"X": F["X"] + G["X"], "U": F["U"] + G["U"]}
         logdet, _, FX, FU = self.fermion.log_det(state["X"], state["U"])
         return S - logdet / 2, {"X": F["X"] - FX / 2, "U": F["U"] - FU / 2}
 
     def observables(self, state):
-        bosonic = GaugedQM.action_and_force(self, state)[0]
-        X, N = state["X"], self.N
-        dof = self.D * self.sites * (N**2 - 1)
-        return {
-            # from the scaling of the lattice action with the lattice spacing
-            "energy": 1.5 * self.T * (dof - 2 * bosonic) / N**2,
+        X, U, N = state["X"], state["U"], self.N
+        bosonic, p = GaugedQM.action_and_force(self, state)[0], self.V.parts(X)
+        # The energy is the derivative of the lattice action with respect to log(a) at fixed X / sqrt(a), times T.
+        # The virial theorem for X replaces the Yukawa term.
+        local = {k: N * self.a * p[k].sum(-1) for k in ("S2", "S3") if not isinstance(p.get(k, 0.0), float)}
+        total = 1.5 * self.D * self.sites * (N**2 - 1) - 3 * bosonic + 2 * local.get("S2", 0.0) + local.get("S3", 0.0)
+        if self.fermion.mass:
+            total = total + (self.pseudo.mass_term(X, U) if self.pseudo else self.fermion.mass_term(X, U))
+        out = {
+            "energy": self.T * total / N**2,
             "trX2": norm2(X).sum(-1).mean(-1) / N,
-            "trF2": 4 * self.V.parts(X)["S4"].mean(-1) / N,
-            "polyakov": abs(trace(holonomy(state["U"]))) / N,
+            "trF2": 4 * p["S4"].mean(-1) / N,
+            "polyakov": abs(trace(holonomy(U))) / N,
         }
+        if self.V.myers:
+            out["myers"] = p["S3"].mean(-1) / (N * 2 * self.V.myers)  # (i/3) eps_abc Tr Xa Xb Xc / N
+        return out
 
     def exact(self):
         return {}
 
 
-def BFSS(N, T=1.0, sites=16, D=9, kinetic="simple"):
-    """Bosonic BFSS model: :class:`GaugedQM` with D=9 massless matrices."""
-    return GaugedQM(N, D=D, T=T, sites=sites, kinetic=kinetic)
+def BFSS(N, T=1.0, sites=16, D=9, kinetic="simple", fermions=None, **options):
+    """BFSS model. Bosonic (:class:`GaugedQM`) unless ``fermions`` is "rational" or "exact" (:class:`SuperQM`)."""
+    if fermions:
+        return SuperQM(N, D=D, T=T, sites=sites, kinetic=kinetic, fermions=fermions, **options)
+    return GaugedQM(N, D=D, T=T, sites=sites, kinetic=kinetic, **options)
 
 
-def BMN(N, mu, T=1.0, sites=16, kinetic="simple"):
-    """Bosonic BMN (plane-wave) model.
+def BMN(N, mu, T=1.0, sites=16, kinetic="simple", fermions=None, **options):
+    """BMN (plane-wave) model. Bosonic unless ``fermions`` is "rational" or "exact" (:class:`SuperQM`).
 
-    Masses mu (three matrices) and mu/2 (six), cubic term i mu eps_abc Tr Xa Xb Xc.
+    Masses mu (three matrices), mu/2 (six) and 3 mu/4 (fermions), cubic term i mu eps_abc Tr Xa Xb Xc.
     """
-    return GaugedQM(N, D=9, T=T, sites=sites, mass2=[mu**2] * 3 + [mu**2 / 4] * 6, myers=1.5 * mu, kinetic=kinetic)
+    kw = dict(D=9, T=T, sites=sites, mass2=[mu**2] * 3 + [mu**2 / 4] * 6, myers=1.5 * mu, kinetic=kinetic, **options)
+    return SuperQM(N, fermions=fermions, fermion_mass=0.75 * mu, **kw) if fermions else GaugedQM(N, **kw)
 
 
 def time_correlator(state):
