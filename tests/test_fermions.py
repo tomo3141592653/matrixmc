@@ -72,22 +72,53 @@ def test_exact_model_forces(D):
     assert np.allclose((val(e) - val(-e)) / 2 / e, tr(F["X"], dX).sum((1, 2)) + tr(F["U"], p).sum(1), rtol=1e-6)
 
 
-def test_pseudofermion_action_and_force():
+@pytest.mark.parametrize("backend", ["numpy", "torch"])
+def test_pseudofermion_action_and_force(backend):
+    from matrixmc._linalg import TorchBackend, to_numpy
     from matrixmc.fermions import PseudoFermion
 
     xp, X, U, *_ = fields(3, L=3, N=2, C=2)
     X = 0.7 * X
     op = AdjointFermion(3, 3, 0.4)
-    pf = PseudoFermion(op, condition=1e6, cg_tol=1e-12)
-    pf.refresh(X, U, xp)
+    pf = PseudoFermion(op, condition=1e6, cg_tol=1e-12, force_tol=1e-9)
+    if backend == "torch":
+        pytest.importorskip("torch")
+        xt = TorchBackend(0)
+    else:
+        xt = xp
+    as_ = xt.asarray
+    pf.refresh(as_(X), as_(U), xt)
     assert pf.check < 1e-6
-    S, FX, FU = pf.action_and_force(X, U)
+    S = to_numpy(pf.action(as_(X), as_(U)))
+    FX, FU = map(to_numpy, pf.force(as_(X), as_(U)))
     # against the eigenvalues of M^+ M
     M = op.dense(X, U)
     w, v = np.linalg.eigh(M.conj().swapaxes(1, 2) @ M)
-    amp = abs(np.einsum("cik,ci->ck", v.conj(), pf.phi.reshape(2, -1))) ** 2
+    amp = abs(np.einsum("cik,ci->ck", v.conj(), to_numpy(pf.phi).reshape(2, -1))) ** 2
     assert np.allclose(S, (amp * w**-0.25).sum(1), rtol=1e-6)
     dX, p, e = random_hermitian(xp, X.shape[:3], 2), random_hermitian(xp, U.shape[:2], 2), 1e-4
-    val = lambda t: pf.action_and_force(X + t * dX, expi(t * p) @ U)[0]
+    val = lambda t: to_numpy(pf.action(as_(X + t * dX), as_(expi(t * p) @ U)))
     tr = lambda a, c: (a * c.swapaxes(-1, -2)).sum((-1, -2)).real
     assert np.allclose((val(e) - val(-e)) / 2 / e, tr(FX, dX).sum((1, 2)) + tr(FU, p).sum(1), rtol=1e-5)
+    pf.single = True
+    G = to_numpy(pf.force(as_(X), as_(U))[0])
+    assert G.dtype == complex and np.allclose(G, FX, atol=1e-3 * abs(FX).max())
+
+
+def test_rational_hmc_conserves_energy_and_is_reversible():
+    import matrixmc as mm
+    from matrixmc import hmc
+
+    m = mm.SuperQM(2, D=3, T=2.0, sites=3, single=True)
+    xp, X, U, *_ = fields(3, L=3, N=2, C=2)
+    s = {"X": 0.7 * X, "U": U}
+    m.refresh(s, xp)
+    P = hmc.random_momenta(m, 2, xp)
+    H = lambda st, p: m.action(st) + hmc.kinetic_energy(p)
+    dH = []
+    for steps in (20, 40):
+        t, Q, _, _ = hmc.integrate(m, s, P, 0.4 / steps, steps)
+        dH.append(abs(H(t, Q) - H(s, P)).max())
+    assert dH[1] < 0.35 * dH[0]
+    back, Q, _, _ = hmc.integrate(m, t, {k: -v for k, v in Q.items()}, 0.4 / steps, steps)
+    assert np.allclose(back["X"], s["X"], atol=2e-5)

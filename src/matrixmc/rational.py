@@ -6,6 +6,8 @@ import functools
 import numpy as np
 from scipy.optimize import least_squares
 
+from ._linalg import to_numpy
+
 
 @functools.lru_cache(maxsize=None)
 def rational_power(p, kappa, tol=1e-7):
@@ -39,55 +41,57 @@ def _dot(a, b):
     return (a.real * b.real + a.imag * b.imag).reshape(a.shape[0], -1).sum(1)
 
 
-def multishift_cg(K, rhs, shifts, tol=1e-10, max_iter=5000):
+def multishift_cg(K, rhs, shifts, tol=1e-10, max_iter=20000, check_every=None):
     """Solve (K + b_k) x_k = rhs for all shifts at once. K is Hermitian and positive.
 
     ``rhs`` has shape ``(chains, ...)``; the result ``(chains, shifts, ...)``. ``tol`` bounds |residual| / |rhs|.
+    Convergence is tested every ``check_every`` iterations (1 for NumPy, 10 for PyTorch, where each test waits for the GPU).
     """
+    gpu = hasattr(rhs, "detach")
+    if gpu:
+        import torch as xp
+
+        scalars = lambda v: xp.as_tensor(v, dtype=xp.float64, device=rhs.device)
+        cast = lambda v: v.to(rhs.real.dtype)
+    else:
+        xp, scalars, cast = np, np.asarray, lambda v: v
+    check_every = check_every or (10 if gpu else 1)
     order = np.argsort(shifts)
     b = np.asarray(shifts, dtype=float)[order]
-    s = b[1:] - b[0]
-    C, m = rhs.shape[0], rhs.ndim - 1
-    ex = lambda v: v.reshape(v.shape + (1,) * m)
-    num = lambda v: v.detach().cpu().numpy() if hasattr(v, "detach") else v
-    new = (lambda v: rhs.real.new_tensor(v)) if hasattr(rhs, "detach") else np.asarray
-    x = [0 * rhs for _ in b]
-    p = [1 * rhs for _ in b]
-    r = 1 * rhs
-    rr = num(_dot(r, r))
-    rr0 = np.where(rr > 0, rr, 1.0)
-    al_old, be = np.ones(C), np.zeros(C)
-    z_old, z = np.ones((len(s), C)), np.ones((len(s), C))
-    active = len(s)
-    for it in range(max_iter):
-        Kp = K(p[0]) + b[0] * p[0]
-        pKp = num(_dot(p[0], Kp))
-        al = np.where(pKp > 0, rr / np.where(pKp > 0, pKp, 1), 0.0)
-        for k in range(active):
-            z_new = z[k] * z_old[k] * al_old / (al * be * (z_old[k] - z[k]) + z_old[k] * al_old * (1 + s[k] * al))
-            x[k + 1] = x[k + 1] + ex(new(al * z_new / z[k])) * p[k + 1]
-            z_old[k], z[k] = z[k], z_new
-        a = ex(new(al))
-        x[0] = x[0] + a * p[0]
-        r = r - a * Kp
-        rr_new = num(_dot(r, r))
-        be = np.where(rr > 0, rr_new / np.where(rr > 0, rr, 1), 0.0)
-        # a shifted residual is z_k times the residual; large shifts finish first
-        while active and (rr_new * z[active - 1] ** 2 <= tol**2 * rr0).all():
-            active -= 1
-        if (rr_new <= tol**2 * rr0).all() or not np.isfinite(rr_new).all():
-            break
-        for k in range(active):
-            p[k + 1] = ex(new(z[k])) * r + ex(new(be * (z[k] / z_old[k]) ** 2)) * p[k + 1]
-        p[0] = r + ex(new(be)) * p[0]
-        al_old, rr = np.where(al > 0, al, 1.0), rr_new
+    C, m, tail = rhs.shape[0], len(b), rhs.shape[1:]
+    one = (1,) * len(tail)
+    s = scalars(b - b[0])[None]  # shifts relative to the smallest, which drives the iteration
+    x = xp.zeros((C, m, *tail), dtype=rhs.dtype, **({"device": rhs.device} if gpu else {}))
+    p = xp.stack([rhs] * m, 1)
+    r = rhs + 0
+    rr = scalars(_dot(r, r))
+    rr0 = xp.where(rr > 0, rr, xp.ones_like(rr))
+    al_old, be = xp.ones_like(rr), xp.zeros_like(rr)
+    z_old = xp.ones((C, m), dtype=s.dtype, **({"device": rhs.device} if gpu else {}))
+    z = z_old + 0
+    live = m
+    for it in range(1, max_iter + 1):
+        q = p[:, 0]
+        Kq = K(q) + float(b[0]) * q
+        qKq = scalars(_dot(q, Kq))
+        al = xp.where(qKq > 0, rr / xp.where(qKq > 0, qKq, xp.ones_like(qKq)), xp.zeros_like(qKq))
+        A, B, Z0, Z = al[:, None], be[:, None], z_old[:, :live], z[:, :live]
+        Z1 = Z * Z0 * al_old[:, None] / (A * B * (Z0 - Z) + Z0 * al_old[:, None] * (1 + s[:, :live] * A))
+        x[:, :live] += cast(A * Z1 / Z).reshape(C, live, *one) * p[:, :live]
+        r = r - cast(al).reshape(C, *one) * Kq
+        rr_new = scalars(_dot(r, r))
+        be = xp.where(rr > 0, rr_new / xp.where(rr > 0, rr, xp.ones_like(rr)), xp.zeros_like(rr))
+        if it % check_every == 0:
+            # the residual of shift k is z_k times the residual of the first; large shifts finish first
+            res = to_numpy(xp.sqrt(rr_new / rr0)[:, None] * abs(Z1)).max(0)
+            if not np.isfinite(res).all() or res[0] <= tol:
+                break
+            live = min(live, int(np.nonzero(res > tol)[0].max()) + 1)
+            Z, Z1 = Z[:, :live], Z1[:, :live]
+        p[:, :live] = cast(Z1).reshape(C, live, *one) * r[:, None] + cast(be[:, None] * (Z1 / Z) ** 2).reshape(C, live, *one) * p[:, :live]
+        z_old[:, :live], z[:, :live] = Z + 0, Z1
+        al_old, rr = xp.where(al > 0, al, xp.ones_like(al)), rr_new
     else:
         raise RuntimeError(f"conjugate gradient did not converge in {max_iter} iterations")
-    out = [None] * len(b)
-    for k, i in enumerate(order):
-        out[i] = x[k]
-    if hasattr(rhs, "detach"):
-        import torch
-
-        return torch.stack(out, 1), it + 1
-    return np.stack(out, 1), it + 1
+    back = np.argsort(order)
+    return x[:, back.tolist()], it

@@ -40,6 +40,7 @@ class Model:
     N: int
     fields: dict
     target: float = 0.8  # acceptance the step size is tuned to
+    separate_action = False  # True: action_and_force returns no action, which is computed once per trajectory
 
     def action_and_force(self, state):
         raise NotImplementedError
@@ -352,7 +353,9 @@ class SuperQM(GaugedQM):
 
     S = N int dt Tr( 1/2 (D_t Xa)^2 - 1/4 [Xa,Xb]^2 ) - 1/2 log |det M|, with M from :class:`~matrixmc.fermions.AdjointFermion`.
     D = 9 is the BFSS model. The phase of the Pfaffian is left out. ``fermions="rational"`` uses pseudofermions and a
-    rational approximation (RHMC); ``condition`` is the ratio of the largest to the smallest eigenvalue of M^+ M it covers.
+    rational approximation (RHMC); ``condition`` is the ratio of the largest to the smallest eigenvalue of M^+ M it
+    covers. ``single=True`` computes the forces in single precision, much faster on a GPU and still exact (the
+    accept step uses double precision).
     ``fermions="exact"`` computes the determinant of the full matrix, of size 2(D-1) sites N^2: slow, for small
     systems and for checks.
 
@@ -360,14 +363,23 @@ class SuperQM(GaugedQM):
     """
 
     def __init__(self, N, D=9, T=1.0, sites=8, kinetic="simple", antiperiodic=True, fermions="rational",
-                 condition=1e5):
+                 condition=1e5, single=False):
         super().__init__(N, D=D, T=T, sites=sites, kinetic=kinetic)
         from .fermions import AdjointFermion, PseudoFermion
 
         if fermions not in ("rational", "exact"):
             raise ValueError("fermions must be 'rational' or 'exact'")
         self.fermion = AdjointFermion(D, sites, self.a, kinetic, antiperiodic)
-        self.pseudo = PseudoFermion(self.fermion, condition) if fermions == "rational" else None
+        self.pseudo = PseudoFermion(self.fermion, condition, single=single) if fermions == "rational" else None
+
+    @property
+    def separate_action(self):
+        return self.pseudo is not None
+
+    def action(self, state):
+        if self.pseudo is None:
+            return self.action_and_force(state)[0]
+        return GaugedQM.action_and_force(self, state)[0] + self.pseudo.action(state["X"], state["U"])
 
     def refresh(self, state, backend):
         """New pseudofermions at the start of a trajectory. Returns False if there are none."""
@@ -384,9 +396,9 @@ class SuperQM(GaugedQM):
 
     def action_and_force(self, state):
         S, F = super().action_and_force(state)
-        if self.pseudo:
-            Sf, FX, FU = self.pseudo.action_and_force(state["X"], state["U"])
-            return S + Sf, {"X": F["X"] + FX, "U": F["U"] + FU}
+        if self.pseudo:  # the action is computed separately, see separate_action
+            FX, FU = self.pseudo.force(state["X"], state["U"])
+            return None, {"X": F["X"] + FX, "U": F["U"] + FU}
         logdet, _, FX, FU = self.fermion.log_det(state["X"], state["U"])
         return S - logdet / 2, {"X": F["X"] - FX / 2, "U": F["U"] - FU / 2}
 

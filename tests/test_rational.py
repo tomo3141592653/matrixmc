@@ -13,12 +13,19 @@ def test_rational_power(p, kappa):
     assert (b > 0).all() and len(b) < 25
 
 
-def test_multishift_cg():
+@pytest.mark.parametrize("backend", ["numpy", "torch"])
+def test_multishift_cg(backend):
     rng = np.random.default_rng(0)
     A = rng.normal(size=(3, 40, 40)) + 1j * rng.normal(size=(3, 40, 40))
     A = A @ A.conj().swapaxes(1, 2) / 40 + 0.01 * np.eye(40)
     v = rng.normal(size=(3, 40)) + 1j * rng.normal(size=(3, 40))
     b = [0.5, 1e-3, 3.0, 0.02]
-    x, _ = multishift_cg(lambda y: (A @ y[..., None])[..., 0], v, b, tol=1e-11)
+    if backend == "torch":
+        torch = pytest.importorskip("torch")
+        At = torch.tensor(A)
+        x, _ = multishift_cg(lambda y: (At @ y[..., None])[..., 0], torch.tensor(v), b, tol=1e-11)
+        x = x.numpy()
+    else:
+        x, _ = multishift_cg(lambda y: (A @ y[..., None])[..., 0], v, b, tol=1e-11)
     for k, s in enumerate(b):
         assert np.allclose((A @ x[:, k, :, None])[..., 0] + s * x[:, k], v, atol=1e-8)

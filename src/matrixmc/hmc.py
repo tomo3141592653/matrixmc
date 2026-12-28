@@ -266,12 +266,16 @@ def sample(model: Model, n=1000, chains=8, warmup=None, seed=None, start="cold",
     for it in range(-warmup, n):
         if model.refresh(state, xp) or F is None:
             S, F = _forces(model, state)
+            if model.separate_action:
+                S = model.action(state)
         P = random_momenta(model, chains, xp)
         tau = length * (0.8 + 0.4 * float(xp.uniform((1,))[0]))
         steps = _steps(tau, eps)
         H0 = S + kinetic_energy(P)
         with np.errstate(over="ignore", invalid="ignore"):
             new, P, S1, F1 = integrate(model, state, P, tau / steps, steps, F, integrator)
+            if model.separate_action:
+                S1 = model.action(new)
             dH = S1 + kinetic_energy(P) - H0
         dH = where(dH == dH, dH, xp.asarray(np.inf))  # an overflowed trajectory is rejected
         prob = exp(-dH.clip(-50, 700))

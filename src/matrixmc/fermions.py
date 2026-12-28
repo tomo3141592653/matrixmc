@@ -54,22 +54,12 @@ class AdjointFermion:
         value = getattr(self, name)
         if not is_torch(ref):
             return value
-        key = (name, ref.device)
+        key = (name, ref.device, ref.dtype)
         if key not in self._cache:
             import torch
 
-            self._cache[key] = torch.as_tensor(value, device=ref.device)
+            self._cache[key] = torch.as_tensor(value, device=ref.device, dtype=ref.dtype if np.iscomplexobj(value) else ref.real.dtype)
         return self._cache[key]
-
-    def bind(self, X, U):
-        """Precompute what depends on X (..., sites, D, N, N) and U (..., sites, N, N)."""
-        g = self._const("gamma", X)
-        n, N = 2 * (self.D - 1), X.shape[-1]
-        # sum_a gamma_a (x) X_a as one matrix of size nN
-        G = (X[..., :, None, :, None, :] * g[:, :, None, :, None]).sum(-5)
-        G = G.reshape(*X.shape[:-3], n * N, n * N)
-        V = U[..., None, :, :]
-        return {"G": G, "V": V, "Vd": dag(V)}
 
     def fwd(self, f, b):
         s = self._const("sign", f)[:, None, None, None]
@@ -89,12 +79,16 @@ class AdjointFermion:
         return (sign * 1j * self.a) * (left - right)
 
     def prepare(self, X, U):
-        b = self.bind(X, U)
+        """What ``apply`` needs to know about X (..., sites, D, N, N) and U (..., sites, N, N)."""
         g = self._const("gamma", X)
         n, N = 2 * (self.D - 1), X.shape[-1]
-        GT = (X.swapaxes(-1, -2)[..., :, None, :, None, :] * g[:, :, None, :, None]).sum(-5)
-        b["GT"] = GT.reshape(*X.shape[:-3], n * N, n * N)
-        return b
+
+        def block(Y):  # sum_a gamma_a (x) Y_a as one matrix of size nN
+            flat = g.reshape(self.D, n * n).swapaxes(0, 1) @ Y.reshape(*Y.shape[:-2], N * N)
+            return flat.reshape(*Y.shape[:-3], n, n, N, N).swapaxes(-3, -2).reshape(*Y.shape[:-3], n * N, n * N)
+
+        V = U[..., None, :, :]
+        return {"G": block(X), "GT": block(X.swapaxes(-1, -2)), "V": V, "Vd": dag(V)}
 
     def _hop(self, f, b, dagger):
         c0, c1, c2 = self.c
@@ -122,10 +116,16 @@ class AdjointFermion:
         """
         g = self._const("gamma", right)
         *lead, n, N, _ = right.shape
-        # Re Tr( l^+ i a gamma [dX, r] ) = Re Tr dX i a (r l^+ - l^+ r) gamma
-        gl = (g.reshape(self.D, n, n) @ left.reshape(*lead, 1, n, N * N)).reshape(*lead, self.D, n, N, N)
-        r = right[..., None, :, :, :]
-        FX = herm(1j * self.a * (r @ dag(gl) - dag(gl) @ r).sum(-3))
+        # Re Tr( l^+ i a gamma [dX, r] ) = Re Tr dX i a gamma_xy ( r_y l_x^+ - l_x^+ r_y )
+        gg = g.reshape(self.D, n * n)
+
+        def contract(P):  # sum_xy gamma_xy P[y i, x j]
+            P = P.reshape(*lead, n, N, n, N).swapaxes(-3, -2).swapaxes(-4, -3)
+            return (gg @ P.reshape(*lead, n * n, N * N)).reshape(*lead, self.D, N, N)
+
+        l, r = left.reshape(*lead, n * N, N), right.reshape(*lead, n * N, N)
+        lt, rt = left.swapaxes(-1, -2).reshape(*lead, n * N, N), right.swapaxes(-1, -2).reshape(*lead, n * N, N)
+        FX = herm(1j * self.a * (contract(r @ dag(l)) - contract(rt @ dag(lt)).swapaxes(-1, -2)))
         c0, c1, c2 = self.c
         A = self._const("A", right)[:, None, None]
         lp, lm = (1 + A) / 2 * left, (1 - A) / 2 * left
@@ -167,57 +167,70 @@ class PseudoFermion:
     """|det M|^(1/2) = det(M^+ M)^(1/4) as a Gaussian integral over bosonic fields phi, for the rational HMC.
 
     The weight is exp(-phi^+ K^(-1/4) phi) with K = M^+ M. The powers of K are rational functions on
-    [bound / condition, bound], where ``bound`` follows the largest eigenvalue. ``check`` holds the largest
+    [bound / condition, bound], where ``bound`` follows the largest eigenvalue. ``check`` holds the largest relative
     deviation of phi^+ K^(-1/4) phi from its value in the heat bath: it grows when an eigenvalue leaves the interval.
+
+    Forces need not be accurate, only a fixed function of the fields, so that trajectories stay reversible: they use
+    a coarser rational function and, with ``single=True``, single precision. The action is always in double precision.
     """
 
-    def __init__(self, op, condition=1e5, tol=1e-7, cg_tol=1e-9, force_tol=1e-6):
+    def __init__(self, op, condition=1e5, tol=1e-7, cg_tol=1e-9, force_tol=1e-5, single=False):
         self.op, self.condition, self.tol = op, condition, tol
-        self.cg_tol, self.force_tol = cg_tol, force_tol
-        self.phi, self.bound, self.check, self.iterations = None, None, 0.0, 0
+        self.cg_tol, self.force_tol, self.single = cg_tol, force_tol, single
+        self.phi, self.bound, self.start, self.check = None, None, None, 0.0
+        self.iterations = {"heat bath": 0, "force": 0, "action": 0}
 
     def _K(self, b):
         return lambda v: self.op.apply_dagger(self.op.apply(v, b), b)
 
     def _largest(self, K, v):
         for _ in range(12):
-            v = v / float(_norm2(v).max()) ** 0.5
-            v = K(v)
-        w = K(v)
-        return float((abs(_inner(v, w)) / _norm2(v)).max())
+            v = K(v / float(_norm2(v).max()) ** 0.5)
+        return float((_inner(v, K(v)) / _norm2(v)).max())
 
-    def _power(self, K, p, v, tol):
-        c0, c, b, _ = rational_power(p, self.condition, self.tol)
-        x, n = multishift_cg(K, v, b * self.bound, tol)
-        self.iterations += n
-        c = c * self.bound ** (p + 1)
-        return c0 * self.bound**p * v, c, x
+    def _power(self, K, p, v, tol, cg_tol, name):
+        c0, c, b, _ = rational_power(p, self.condition, tol)
+        x, n = multishift_cg(K, v, b * self.bound, cg_tol)
+        self.iterations[name] += n
+        return c0 * self.bound**p * v, c * self.bound ** (p + 1), x
 
     def refresh(self, X, U, backend):
         op, N = self.op, X.shape[-1]
         shape = (X.shape[0], op.sites, 2 * (op.D - 1), N, N)
-        noise = lambda: traceless((backend.normal(shape) + 1j * backend.normal(shape)) / 2**0.5)
         K = self._K(op.prepare(X, U))
-        eta = noise()
-        # Power iteration underestimates; the margin also covers the change along a trajectory. Powers of two make
-        # the approximation the same function before and after a trajectory, up to rare changes between trajectories.
+        eta = traceless((backend.normal(shape) + 1j * backend.normal(shape)) / 2**0.5)
+        # power iteration underestimates; the margin also covers the change along a trajectory
         self.bound = 2.0 ** np.ceil(np.log2(1.5 * self._largest(K, eta)))
-        v, c, x = self._power(K, 0.125, eta, self.cg_tol)
+        v, c, x = self._power(K, 0.125, eta, self.tol, self.cg_tol, "heat bath")
         self.phi = v + _combine(c, x)
-        v, c, x = self._power(K, -0.25, self.phi, self.cg_tol)
-        S, S0 = _inner(self.phi, v + _combine(c, x)), _norm2(eta)
-        self.check = max(self.check, float((abs(S - S0) / S0).max()))
+        self.start = _norm2(eta)
+        S = self.action(X, U)
+        self.check = max(self.check, float((abs(S - self.start) / self.start).max()))
 
-    def action_and_force(self, X, U, force=True):
+    def action(self, X, U):
+        K = self._K(self.op.prepare(X, U))
+        v, c, x = self._power(K, -0.25, self.phi, self.tol, self.cg_tol, "action")
+        return _inner(self.phi, v + _combine(c, x))
+
+    def force(self, X, U):
+        kind = X.dtype
+        low = np.complex64 if not is_torch(X) else X.to(_torch().complex64).dtype
+        to = (lambda v, t: v.astype(t)) if not is_torch(X) else (lambda v, t: v.to(t))
+        phi = self.phi
+        if self.single:
+            X, U, phi = to(X, low), to(U, low), to(phi, low)
         b = self.op.prepare(X, U)
-        v, c, x = self._power(self._K(b), -0.25, self.phi, self.cg_tol if not force else min(self.cg_tol, self.force_tol))
-        S = _inner(self.phi, v + _combine(c, x))
+        _, c, x = self._power(self._K(b), -0.25, phi, self.force_tol, self.force_tol, "force")
         # dS = -sum_k c_k 2 Re < M x_k, dM x_k >
-        w = c if not is_torch(x) else x.real.new_tensor(c)
-        b1 = {k: a[:, None] for k, a in b.items()}
-        left = -2 * w[:, None, None, None, None] * self.op.apply(x, b1)
-        FX, FU = self.op.force(left, x, b1)
-        return S, FX.sum(1), FU.sum(1)
+        b = {k: a[:, None] for k, a in b.items()}
+        FX, FU = self.op.force(_weights(-2 * c, x) * self.op.apply(x, b), x, b)
+        return to(FX.sum(1), kind), to(FU.sum(1), kind)
+
+
+def _torch():
+    import torch
+
+    return torch
 
 
 def _norm2(v):
@@ -228,6 +241,10 @@ def _inner(a, b):
     return (a.real * b.real + a.imag * b.imag).reshape(a.shape[0], -1).sum(1)
 
 
+def _weights(c, x):
+    w = c.astype(x.real.dtype) if not is_torch(x) else x.real.new_tensor(c)
+    return w[:, None, None, None, None]
+
+
 def _combine(c, x):
-    w = c if not is_torch(x) else x.real.new_tensor(c)
-    return (w[:, None, None, None, None] * x).sum(1)
+    return (_weights(c, x) * x).sum(1)
