@@ -29,3 +29,12 @@ def test_multishift_cg(backend):
         x, _ = multishift_cg(lambda y: (A @ y[..., None])[..., 0], v, b, tol=1e-11)
     for k, s in enumerate(b):
         assert np.allclose((A @ x[:, k, :, None])[..., 0] + s * x[:, k], v, atol=1e-8)
+
+
+def test_unconverged_chain_becomes_nan():
+    A = np.array([np.diag(np.geomspace(1e-9, 1, 60)), np.eye(60)]) + 0j
+    v = np.ones((2, 60)) + 0j
+    x, _ = multishift_cg(lambda y: (A @ y[..., None])[..., 0], v, [1e-12, 1.0], tol=1e-11, max_iter=20, strict=False)
+    assert np.isnan(x[0]).all() and np.allclose(x[1, 0], 1)
+    with pytest.raises(RuntimeError):
+        multishift_cg(lambda y: (A @ y[..., None])[..., 0], v, [1e-12, 1.0], tol=1e-11, max_iter=20)

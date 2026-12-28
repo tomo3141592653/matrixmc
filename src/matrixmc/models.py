@@ -40,6 +40,7 @@ class Model:
     N: int
     fields: dict
     target: float = 0.8  # acceptance the step size is tuned to
+    start = "cold"  # default start of a run
     fast_steps = 0  # > 0: slow_force is the expensive part of the force, fast_force the rest, integrated in smaller steps
     separate_action = False  # True: action_and_force returns no action, which is computed once per trajectory
 
@@ -543,6 +544,7 @@ class SuperYangMills(YangMills):
         self.fermion = PointFermion(D, fermion_mass)
         self.pseudo = PseudoFermion(self.fermion, condition, single=single) if fermions == "rational" else None
 
+    start = "hot"  # the fermion operator vanishes at X = 0
     separate_action = property(lambda self: self.pseudo is not None)
     fast_steps = property(lambda self: 3 if self.pseudo else 0)
 
@@ -579,12 +581,12 @@ class SuperYangMills(YangMills):
     def observables(self, state):
         out = super().observables(state)
         X, N = state["X"], self.N
-        m = 0.0
+        m = 0.0  # the derivative of the action with respect to log(mass)
         if self.fermion.mass:
             m = (self.pseudo or self.fermion).mass_term(*self._site(X)) / N**2
         # scaling X in the integral with the Pfaffian, a polynomial of degree (D-2)(N^2-1) in X and the mass
         dof = 2 * (self.D - 1) * (1 - 1 / N**2)
-        out["virial"] = (out.pop("virial") * self.D * (1 - 1 / N**2) + m) / dof
+        out["virial"] = (out.pop("virial") * self.D * (1 - 1 / N**2) - m) / dof
         out["fermion_mass"] = m
         if not self.fermion.mass:
             del out["fermion_mass"]

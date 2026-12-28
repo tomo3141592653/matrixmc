@@ -270,7 +270,9 @@ class PseudoFermion:
 
     def _power(self, K, p, v, tol, cg_tol, name):
         c0, c, b, _ = rational_power(p, self.condition, tol)
-        x, n = multishift_cg(K, v, b * self.bound, cg_tol)
+        # Along a trajectory a step that is too large can lead anywhere; without a solution the trajectory is rejected.
+        strict = name == "heat bath"
+        x, n = multishift_cg(K, v, b * self.bound, cg_tol, max_iter=20000 if strict else 5000, strict=strict)
         self.iterations[name] += n
         return c0 * self.bound**p * v, c * self.bound ** (p + 1), x
 
@@ -285,6 +287,8 @@ class PseudoFermion:
         self.phi = v + _combine(c, x)
         self.start = _norm2(eta)
         S = self.action(X, U)
+        if not bool((S == S).all()):
+            raise RuntimeError("the fermion solver did not converge at the start of a trajectory; raise condition")
         self.check = max(self.check, float((abs(S - self.start) / self.start).max()))
 
     def action(self, X, U):

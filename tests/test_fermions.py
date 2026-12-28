@@ -245,3 +245,21 @@ def test_point_fermion(D):
         assert np.allclose(op.log_det(np.einsum("ab,csbij->csaij", q, X), U)[0], val(0))
     if D == 4:
         assert np.allclose(op.log_det(X, U)[1], 1)  # no sign problem
+
+
+def test_polarized_ikkt_partition_function():
+    import matrixmc as mm
+
+    # for small omega each separated eigenvalue contributes 1/omega^2; for large omega the fuzzy sphere wins
+    for N in (2, 3):
+        assert mm.exact.polarized_ikkt(N, 0.05) * 0.05 == pytest.approx(-2 * (N - 1), rel=0.01)
+        assert mm.exact.polarized_ikkt(N, 20.0) == pytest.approx(9 * 4 * 20.0**3 / 2**15 * (N**3 - N), rel=0.01)
+
+
+@pytest.mark.parametrize("D", [4, 10])
+def test_super_yang_mills_virial(D):
+    import matrixmc as mm
+
+    m = mm.SuperYangMills(2, D, mass2=1.0)
+    s = mm.sample(m, n=60, chains=64, warmup=100, seed=D, step_size=0.2)
+    assert abs(s["virial"].value - 1) < 5 * s["virial"].error < 0.2

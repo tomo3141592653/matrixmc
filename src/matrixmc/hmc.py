@@ -238,7 +238,7 @@ def load(path, model) -> Samples:
                        meta["length"], meta["integrator"], meta["backend"], meta["longest_rejection"])
 
 
-def sample(model: Model, n=1000, chains=8, warmup=None, seed=None, start="cold", *, length=None, step_size=None,
+def sample(model: Model, n=1000, chains=8, warmup=None, seed=None, start=None, *, length=None, step_size=None,
            target=None, integrator=None, keep_every=None, backend=None, device=None, progress=False) -> Samples:
     """Draw ``n`` trajectories in each of ``chains`` independent chains.
 
@@ -249,12 +249,13 @@ def sample(model: Model, n=1000, chains=8, warmup=None, seed=None, start="cold",
     avoids periodic orbits. ``integrator`` is "omelyan" (default) or "leapfrog", ``backend`` "numpy" or "torch",
     ``device`` "cpu" (default) or "cuda".
 
-    ``start`` is "cold", "hot", a dictionary of arrays with a chain axis in front, or a previous :class:`Samples` to
+    ``start`` is "cold" (default for most models), "hot", a dictionary of arrays with a chain axis in front, or a previous :class:`Samples` to
     continue from. Then warmup defaults to 0, the settings and the random stream are taken over, and the result
     holds only the new trajectories.
     """
     if n < 4:
         raise ValueError("n must be at least 4")
+    start = model.start if start is None else start
     prev = start if isinstance(start, Samples) else None
     target = target or model.target
     length = length or (prev.length if prev else 1.0)
