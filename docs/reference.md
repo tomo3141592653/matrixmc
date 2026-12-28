@@ -13,8 +13,9 @@ Draw `n` trajectories in each of `chains` independent chains.
 least 100) to the acceptance `target` (default 0.8, or 0.97 where the matrices have heavy tails, because a
 larger step cannot enter the tail) and then frozen; with `warmup=0` it is used as it is.
 `length` is the mean trajectory length (default 1); each trajectory is up to 20% shorter or longer, which
-avoids periodic orbits. `integrator` is "omelyan" (default) or "leapfrog", `backend` "numpy" or "torch",
-`device` "cpu" (default) or "cuda".
+avoids periodic orbits. `integrator` is "omelyan" (default) or "leapfrog", `backend` "numpy", "c" or "torch",
+`device` "cpu" (default) or "cuda". "c" gives the same chains as "numpy" up to rounding and is faster for small N; it
+supports the bosonic `YangMills` and `GaugedQM` models and compiles a C file on first use.
 
 `start` is "cold" (default for most models), "hot", a dictionary of arrays with a chain axis in front, or a previous `Samples` to
 continue from. Then warmup defaults to 0, the settings and the random stream are taken over, and the result
@@ -34,6 +35,17 @@ Read a file written by `save`.
 ```
 
 ## Models
+
+### `AdjointEguchiKawai(N, D, lam, kappa, flavors=1, twist=0, fermions=rational, condition=100000.0, single=False)`
+
+```text
+Eguchi-Kawai model with Wilson fermions in the adjoint representation, D = 2, 3 or 4.
+
+    S = S_gauge(N, D, lam, twist) - flavors log |det M(kappa)|,  M from `WilsonFermion`.
+
+`flavors` counts Dirac flavors; 1/2 is one Majorana flavor. The determinant is real; its sign, not included, is
+positive for D = 4. `fermions`, `condition` and `single` are as in `SuperQM`.
+```
 
 ### `CustomModel(N, fields, action, observables=None)`
 
@@ -181,6 +193,115 @@ BMN (plane-wave) model. Bosonic unless `fermions` is "rational" or "exact" (`Sup
 Masses mu (three matrices), mu/2 (six) and 3 mu/4 (fermions), cubic term i mu eps_abc Tr Xa Xb Xc.
 ```
 
+## Complex actions
+
+### `langevin(model, time=100.0, chains=8, warmup=None, *, step=0.01, interval=0.1, cooling=1, max_change=0.1, seed=None, start=None)`
+
+```text
+Complex Langevin run. Records the observables `time / interval` times in each chain.
+
+Time is measured in units in which a typical matrix element forgets its value after a time of order one.
+`step` is the largest step; it is reduced, for each chain separately, where the drift would change the fields by more
+than `max_change`. The integrator is of second order, but compare two values of `step`. `cooling` is the number of
+gauge cooling steps after each step. `warmup` (default time/4) is dropped. `start` is a previous result or a state
+with a chain axis in front; without it a run starts from small random Hermitian or from unit matrices.
+```
+
+### `LangevinSamples(model, data, drift, norm, step, interval, mean_step, state, rng_state = None)`
+
+```text
+Result of `langevin`. `s["trX2"]` is a `ComplexEstimate`; `s.data` holds the series.
+```
+
+### `ComplexModel()`
+
+```text
+Base class. Subclasses set `N` and `fields` and implement `drift` and `observables`.
+
+`drift(state)` returns the force, defined as in `Model` by dS = Tr(F dX) or, for U -> exp(i eps p) U,
+by dS = eps Tr(F p). It must be a holomorphic function: no conjugate and no U^+, only the inverse of U.
+```
+
+### `ComplexYangMills(N, D, coupling=1.0, mass2=0.0, myers=0.0, fermions=False, fermion_mass=0.0)`
+
+```text
+Yang-Mills matrix model with complex couplings, with or without fermions.
+
+    S = N Tr( -1/4 sum_ab coupling_ab [Xa,Xb]^2 + 1/2 sum_a mass2_a Xa^2 + (2i myers/3) eps_abc Xa Xb Xc ) - log Pf M
+
+`coupling` is a number or a symmetric D x D matrix, `mass2` a number or one per matrix. With `fermions=True`
+(D = 4, 6, 10) M is the operator of `PointFermion`, and the Pfaffian keeps its phase; the
+cost grows like N^6. `fermion_mass` may be a number, multiplying -i gamma_1 gamma_2 gamma_3 (D = 10).
+```
+
+### `LorentzianYangMills(N, D=10, gamma=1.0, eps=0.1)`
+
+```text
+Yang-Mills matrix model with one timelike matrix, weight exp(iS). The first matrix is the time A0.
+
+    S = N Tr( 1/2 [A0,Ai]^2 - 1/4 [Ai,Aj]^2 + gamma/2 ( e^{i eps} A0^2 - e^{-i eps} Ai^2 ) )
+
+`gamma` > 0 is a Lorentz-invariant mass and 0 < `eps` < pi a rotation that makes the integral converge; the model is the
+limit eps -> 0, then gamma -> 0. D = 10 is the bosonic part of the Lorentzian IKKT (type IIB) model.
+```
+
+### `ComplexPolarizedIKKT(N, omega)`
+
+```text
+`PolarizedIKKT` with the phase of the Pfaffian, for `langevin`.
+```
+
+### `ComplexGrossWitten(N, b1, b2)`
+
+```text
+One unitary matrix, S = -(N/2) ( b1 Tr U + b2 Tr U^-1 ), real only for b2 = conj(b1). U(N).
+
+b1 = b2 = 2/lam is `GrossWitten`.
+```
+
+## Hamiltonian and bootstrap
+
+### `lowest_states(N, D, mass2=0.0, myers=0.0, *, cutoff=10, levels=4, fermions=False, omega=None, seed=0)`
+
+```text
+Lowest gauge-invariant states of H = Tr( 1/2 P^2 + 1/2 mass2_a X^2 - 1/4N [X,X]^2 + ... ), the model `GaugedQM`.
+
+Meant for N = 2 with D = 2 or 3 and N = 3 with D = 2. `cutoff` limits the number of oscillator quanta; compare two values.
+`omega` is the frequency of the basis (default: a rough guess of the best one).
+
+`fermions=True` (D = 2, mass2 = mu^2 > 0) is the supersymmetric model with two supercharges called minimal BMN (Eq. 6.3 of
+hep-th/0601063 as written in arXiv:2108.02942): a complex fermion of energy 3 mu / 2 with a Yukawa coupling. Its zero-point
+energy is subtracted, so that the lowest energy is zero.
+```
+
+### `States(energy, trX2, casimir, cutoff, size)`
+
+```text
+Result of `lowest_states`, lowest energy first.
+```
+
+### `quartic_bounds(m2, g, size=8, tol=1e-10)`
+
+```text
+(lower, upper) bound on tr M^2 for S = N Tr( m2/2 M^2 + g M^4 ), g > 0, in the symmetric phase at N = infinity.
+
+`size` is the size of the matrix of moments tr M^(i+j) that must be positive. All moments follow from tr M^2.
+```
+
+### `word_bounds(action, observable, length=3, sense=both, solver=CLARABEL, **options)`
+
+```text
+Bounds on tr(w) = Tr(w)/N at N = infinity for S = N^2 sum_w c_w tr(w), in the notation of `WordModel`.
+
+`action` is a dictionary such as `{"AA": 0.5, "BB": 0.5, "AAAA": 0.25, "BBBB": 0.25, "AABB": 1, "ABAB": -1}` with real
+coefficients, single traces only. `length` is the largest length of the words in the positive matrix; the size of the
+problem grows exponentially with it. Expectation values odd in a letter are taken as zero if the action is even in it, and
+letters that can be exchanged are treated alike: bounds for the symmetric phase.
+
+Needs cvxpy (`pip install matrixmc[bootstrap]`). Returns (lower, upper), or one of them for `sense` "lower" or "upper".
+The numbers are as accurate as the solver, about 1e-6.
+```
+
 ## Fields
 
 ### `Hermitian(shape = (), traceless = False, scale = 1.0)`
@@ -261,6 +382,15 @@ Ordered product of the links around the time circle, shape `(chains, N, N)`.
 ```
 
 ## Tools
+
+### `split_sites(backend=None)`
+
+```text
+Let `sample` share the time lattice among the processes started by torchrun. Returns the rank.
+
+It applies to `GaugedQM` and to `SuperQM` with `fermions="rational"`, with
+`backend="torch"`. `backend` is the communication library: "nccl" (default with GPUs) or "gloo".
+```
 
 ### `fuzzy_spheres(model, sizes, chains=1)`
 
@@ -344,4 +474,25 @@ d log Z / d omega of the polarized IKKT model for traceless matrices, N = 2 or 3
 
 Z is the sum over representations of SU(2) from supersymmetric localization, arXiv:2411.18678. It includes the phase
 of the Pfaffian.
+```
+
+### `exact.gross_witten_complex(N, b1, b2)`
+
+```text
+U(N) integral with S = -(N/2)(b1 Tr U + b2 Tr U^-1): <tr U>, <tr U^-1>, tr = Tr/N. Any complex b1, b2 != 0.
+```
+
+### `exact.yang_mills_su2_complex(D, c0, c1, m0, m1, points=70)`
+
+```text
+SU(2) Yang-Mills integral with one special matrix: <tr X_1^2> and sum_{a>1} <tr X_a^2>, tr = Tr/N, D >= 4.
+
+S = 2 Tr(-1/4 sum c_ab [Xa,Xb]^2 + 1/2 m_a Xa^2) with c = c0 for pairs with X_1 and c1 for the others, masses m0 and m1.
+Done as an integral over the eigenvalues of the 3 x 3 matrix sum_{a>1} x_a x_a^T, on a rotated contour.
+```
+
+### `exact.eguchi_kawai_su2_adjoint(lam, kappa, flavors=1, twist=0, points=24)`
+
+```text
+Average plaquette of `AdjointEguchiKawai` for N = 2 and D = 2, by numerical integration.
 ```

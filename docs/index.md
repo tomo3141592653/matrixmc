@@ -7,6 +7,7 @@
 | [Models](models.md) | actions, normalisations, observables, which model to use |
 | [Reading the results](results.md) | error bars, warnings, how a wrong run looks |
 | [Fermions](fermions.md) | supersymmetric BFSS, BMN and IKKT: algorithm, sign problem, flat directions |
+| [Other methods](methods.md) | complex actions, energy levels, bootstrap bounds, C and Fortran, several GPUs |
 | [Your own model](extending.md) | polynomial actions, any action in PyTorch, writing a model class |
 | [Validation](validation.md) | every comparison with an exact or published number |
 | [Reference](reference.md) | all public classes and functions |

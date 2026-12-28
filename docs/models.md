@@ -12,8 +12,11 @@ All actions are of order N², with the 't Hooft coupling set to one. X are trace
 | D0-branes at finite temperature | `BFSS`, `BMN`; with `fermions="rational"` the supersymmetric models |
 | matrix quantum mechanics with a potential, one or more matrices | `GaugedQM` |
 | large-N gauge theory on one site | `EguchiKawai` |
+| the same with adjoint fermions | `AdjointEguchiKawai` |
 | random matrices, two-matrix models, Dirac ensembles | `OneMatrix`, `WordModel` |
 | one unitary matrix | `GrossWitten` |
+| a complex action, the Lorentzian model | `ComplexYangMills`, `LorentzianYangMills` with [`langevin`](methods.md#complex-actions) |
+| energy levels of small systems | [`lowest_states`](methods.md#states-from-the-hamiltonian) |
 | anything else | [your own model](extending.md) |
 
 ## Integrals
@@ -45,6 +48,14 @@ two = mm.WordModel(8, {"AA": 0.5, "BB": 0.5, "ABAB": -h, "AABB": h}, observe=["A
 is S = N Tr( A²/2 + B²/2 − h ABAB + h A²B² ). `"AA|BB"` stands for a product of two traces.
 
 **`EguchiKawai(N, D, lam, twist)`** and **`GrossWitten(N, lam)`** are integrals over unitary matrices.
+
+**`AdjointEguchiKawai(N, D, lam, kappa, flavors)`** adds Wilson fermions in the adjoint representation for D = 2, 3, 4. `flavors` counts
+Dirac flavors, and 1/2 is one Majorana flavor. The weight contains |det M|. The determinant is real and, for D = 4, positive; for D = 2 and 3 its sign is left out.
+
+```python
+adj = mm.AdjointEguchiKawai(3, D=4, lam=2.0, kappa=0.1)
+s = mm.sample(adj, n=10, chains=2, warmup=10, seed=1)
+```
 
 ## Quantum mechanics at temperature T
 

@@ -9,8 +9,8 @@ ikkt = mm.PolarizedIKKT(N=2, omega=4.0)
 s = mm.sample(bmn, n=10, chains=4, warmup=10, seed=1)
 ```
 
-**Status.** The integrals (`SuperYangMills`, `PolarizedIKKT`) have been compared with exact results. The quantum mechanics passes
-its internal checks, but the comparison with published energies at N = 16 is not finished. See [Validation](validation.md).
+**Status.** The integrals (`SuperYangMills`, `PolarizedIKKT`) have been compared with exact results. BFSS
+agrees with published values at N = 16, T = 0.7 and 1.0; at T = 0.5 the energy is 2.2 standard errors low in a short run. BMN with fermions has been checked only in the free limit. See [Validation](validation.md).
 
 ## What is computed
 
@@ -23,6 +23,7 @@ The program uses the weight |Pf M| = |det M|^{1/2} and **leaves out the phase**.
 
 * D = 4 integral: the determinant is positive and nothing is lost.
 * `PolarizedIKKT` with N = 2: the Pfaffian is positive (arXiv:2507.18472).
+* `AdjointEguchiKawai`: the determinant is real; see [Models](models.md).
 * Other cases: the phase is an approximation that you have to justify. In BFSS and BMN it is usually assumed to be harmless at the
   temperatures studied; for the IKKT model with N ≥ 3 it is known to matter. For small systems you can compute the phase of det M:
 

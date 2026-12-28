@@ -20,9 +20,11 @@ def entry(name, obj):
 groups = {
     "Running": ["sample", "Samples", "load"],
     "Models": [n for n in mm.__all__ if inspect.isclass(getattr(mm, n)) and issubclass(getattr(mm, n), mm.Model)] + ["BFSS", "BMN"],
+    "Complex actions": ["langevin", "LangevinSamples", "ComplexModel", "ComplexYangMills", "LorentzianYangMills", "ComplexPolarizedIKKT", "ComplexGrossWitten"],
+    "Hamiltonian and bootstrap": ["lowest_states", "States", "quartic_bounds", "word_bounds"],
     "Fields": ["Hermitian", "Unitary"],
     "Analysis": ["Estimate", "estimate", "jackknife", "Branes", "maximally_diagonalize", "radial_density", "time_correlator", "holonomy"],
-    "Tools": ["fuzzy_spheres", "spin_matrices"],
+    "Tools": ["split_sites", "fuzzy_spheres", "spin_matrices"],
 }
 out = ["# Reference\n\nGenerated from the docstrings by `docs/make_reference.py`.\n"]
 for title, names in groups.items():

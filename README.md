@@ -38,9 +38,11 @@ pip install "matrixmc[torch] @ git+https://github.com/tomo3141592653/matrixmc"  
 | `YangMills(N, D, mass2, myers)` | S = N Tr(−¼[X,X]² + ½m²X² + (2iα/3) ε XXX); fuzzy spheres with `myers` |
 | `BFSS(N, T, sites)`, `BMN(N, mu, T, sites)` | bosonic parts, gauge field on a periodic time lattice |
 | `GaugedQM(N, D, T, sites, mass2, myers, potential, gauged)` | any number of matrices and masses, any polynomial potential, with or without the gauge field |
-| `BFSS(..., fermions="rational")`, `BMN(..., fermions="rational")` | the supersymmetric models (RHMC, without the phase of the Pfaffian); [comparison with published energies not finished](docs/fermions.md) |
+| `BFSS(..., fermions="rational")`, `BMN(..., fermions="rational")` | the supersymmetric models (RHMC, without the phase of the Pfaffian); [what has been compared](docs/validation.md#quantum-mechanics-with-fermions) |
 | `SuperYangMills(N, D)`, `PolarizedIKKT(N, omega)` | super Yang–Mills integrals with D = 4, 6, 10 (IKKT) and the polarized IKKT model |
 | `EguchiKawai(N, D, lam, twist)` | reduced lattice gauge theory, unitary matrices, twisted or not |
+| `AdjointEguchiKawai(N, D, lam, kappa, flavors)` | the same with adjoint Wilson fermions, D = 2, 3, 4 |
+| `ComplexYangMills`, `LorentzianYangMills`, `ComplexPolarizedIKKT`, `ComplexGrossWitten` | complex actions, sampled with `mm.langevin` |
 | `OneMatrix(N, coeffs)`, `GrossWitten(N, lam)` | exactly solvable; good for learning and testing |
 | `WordModel(N, {"AA": 0.5, "BB": 0.5, "ABAB": -h, "AABB": h})` | any polynomial in Hermitian matrices, no derivatives to work out; `"AA\|BB"` is a product of traces, `fixed=` adds constant matrices |
 | `CustomModel(N, fields, action)` | any action of Hermitian and unitary matrices written in PyTorch |
@@ -55,6 +57,8 @@ s = mm.sample(model, backend="torch", device="cuda")
 ```
 
 `mm.maximally_diagonalize` finds D-brane positions from non-commuting matrices (arXiv:0901.4073).
+`mm.lowest_states` gives energy levels of small systems from the Hamiltonian, `mm.quartic_bounds` and `mm.word_bounds` give bootstrap bounds at N = ∞, and
+`backend="c"` runs the bosonic models in C, which C and Fortran programs can also call. See [Other methods](docs/methods.md).
 `mm.fuzzy_spheres` starts a run from concentric fuzzy spheres, `mm.time_correlator` gives two-point functions in time.
 
 The notebooks in `examples/` cover each area in a few cells: a [quick start](examples/01_quickstart.ipynb),
@@ -102,10 +106,14 @@ one core of a Ryzen 5 3600, GeForce RTX 2060, double precision, on a machine tha
 | bosonic matrix integrals and quantum mechanics | yes |
 | fermions in the adjoint representation, weight \|Pf M\| | yes |
 | phase of the Pfaffian | only for small matrices, as a measurement |
-| complex actions, Lorentzian IKKT (complex Langevin) | no |
-| Eguchi–Kawai with adjoint fermions, partial reduction | no |
-| ground states from the Hamiltonian, bootstrap bounds | no |
-| one matrix spread over several GPUs or machines | no |
+| complex actions (complex Langevin) | yes, where the method converges; it can fail, and the program tests for it |
+| Lorentzian IKKT | bosonic part, with a mass and a rotation angle; not the limits without them |
+| Eguchi–Kawai with adjoint fermions | yes; not yet compared with published values |
+| partial reduction (some directions on a lattice) | no |
+| energy levels from the Hamiltonian | N = 2, and N = 3 with two matrices |
+| bootstrap bounds | one matrix with a quartic potential; several matrices with single-trace actions; no quantum mechanics |
+| C and Fortran | bosonic Yang–Mills and quantum mechanics; no fermions |
+| one system spread over several GPUs or machines | written and tested with two CPU processes, not yet on several GPUs |
 
 Other programs: [SYM1DMMMT](https://github.com/gbergner/SYM1DMMMT) (Fortran, BFSS/BMN on clusters and GPUs),
 [susy](https://github.com/daschaich/susy) (C, supersymmetric lattice theories in 0+1 and more dimensions),

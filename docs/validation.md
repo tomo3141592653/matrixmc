@@ -75,4 +75,42 @@ Pseudofermions against the full determinant (N = 2, three matrices with mass 2, 
 | trF2 | 0.5899(25) | 0.5868(30) |
 | polyakov | 0.7655(11) | 0.7665(12) |
 
-Not finished: energies of the BFSS model at N = 16 against arXiv:1606.04951.
+Not finished: a longer run of BFSS at T = 0.5, and BMN with fermions against published values.
+
+## Eguchi–Kawai with adjoint fermions
+
+For SU(2), D = 2 the integral can be done numerically (`exact.eguchi_kawai_su2_adjoint`); `fermions="exact"` and `"rational"` both agree with it
+within errors (a test). There is no comparison with published values yet.
+
+## Complex Langevin
+
+| model | result |
+|---|---|
+| Gross–Witten with complex couplings, against determinants of Bessel functions | real and imaginary parts agree within about one standard error |
+| SU(2) Yang–Mills with complex coupling and mass, D = 5 | agrees; the error of the step size is of second order: −0.084, −0.017, −0.006(4) for steps 0.08, 0.04, 0.02 |
+| SU(2) Lorentzian model, D = 10, γ = 4, ε = 0.8 | agrees |
+| the same with γ = 2, ε = 0.6 | **wrong**, and the program warns |
+| Gross–Witten with b1 = 1 + 0.5i, b2 = 0.8 + 0.1i | **wrong**, and the program warns |
+| polarized IKKT, N = 3, Ω = 4: d log Z/dΩ | **−0.12(19), exact 0.514**; the program warns. The cause is not known |
+
+## Hamiltonian and bootstrap
+
+Ground-state energy of two SU(2) matrices with mass 1 against arXiv:2108.02942:
+
+| λ | `lowest_states`, cutoff 14 | published |
+|---|---|---|
+| 0.2 | 3.13393 | 3.134 |
+| 0.5 | 3.29694 | 3.297 |
+| 1.0 | 3.51565 | 3.516 |
+| 2.0 | 3.85364 | 3.854 |
+
+The ground state of minimal BMN at λ = 0.5, mass 1, has the energy 5·10⁻⁵ at cutoff 8 and 9·10⁻⁷ at cutoff 12; the exact value is zero.
+Three SU(2) matrices with mass² = 1.5 and myers = 1.2 at T = 0.4: E/N² = 1.5992 from the levels, 1.5902(56) from Monte Carlo extrapolated from 8 and 16 sites.
+
+`quartic_bounds` encloses the exact planar value for four choices of the couplings, with a width below 10⁻⁴ at size 7. `word_bounds` for the two-matrix model
+g = h = 1 encloses the published 0.421784: (0.41996, 0.42853) at length 5 and (0.42037, 0.42238) at length 6.
+
+## C, Fortran and several processes
+
+The C code follows the same chains as NumPy up to rounding, and the C and Fortran example programs give equal numbers. Two processes that share
+the time lattice give the chains of one process, for bosons and for BMN with fermions (CPU only).
