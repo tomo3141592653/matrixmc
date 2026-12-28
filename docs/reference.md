@@ -208,7 +208,9 @@ Mean, standard error and integrated autocorrelation time (in recorded steps; 0.5
 ```text
 Mean and error of a time series of shape `(steps,)` or `(steps, chains)`.
 
-Gamma method (Wolff, hep-lat/0306017) with the window W >= c tau (Madras and Sokal).
+Gamma method (Wolff, hep-lat/0306017) with the window W >= c tau (Madras and Sokal). It misses rare
+transitions between long-lived states. If the chains disagree, the error is therefore taken from the scatter
+of their means, and tau is the value that corresponds to it.
 The error comes out too small if the series is shorter than about 50 tau.
 ```
 
