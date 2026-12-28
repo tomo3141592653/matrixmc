@@ -1,0 +1,72 @@
+import numpy as np
+import pytest
+
+from matrixmc._linalg import NumpyBackend, expi, random_hermitian, random_unitary
+from matrixmc.fermions import AdjointFermion, gamma_matrices
+
+
+def fields(D, L=4, N=3, C=2, seed=0):
+    xp = NumpyBackend(seed)
+    rng = np.random.default_rng(seed)
+    f = lambda: rng.normal(size=(C, L, 2 * (D - 1), N, N)) + 1j * rng.normal(size=(C, L, 2 * (D - 1), N, N))
+    return xp, random_hermitian(xp, (C, L, D), N), random_unitary(xp, (C, L), N), f(), f()
+
+
+@pytest.mark.parametrize("D", [2, 3, 5, 9])
+def test_clifford(D):
+    g = gamma_matrices(D)
+    for a in range(D):
+        for b in range(D):
+            assert np.allclose(g[a] @ g[b] + g[b] @ g[a], 2 * (a == b) * np.eye(2 * D - 2))
+
+
+@pytest.mark.parametrize("kinetic", ["simple", "forward2"])
+@pytest.mark.parametrize("D", [2, 3, 5, 9])
+def test_operator(D, kinetic):
+    xp, X, U, f, h = fields(D)
+    op = AdjointFermion(D, 4, 0.3, kinetic)
+    b = op.prepare(X, U)
+    dot = lambda u, v: (u.conj() * v).sum((1, 2, 3, 4))
+    assert np.allclose(dot(h, op.apply(f, b)), dot(op.apply_dagger(h, b), f))
+    # gauge covariance
+    g = random_unitary(xp, (2, 4), 3)
+    r = lambda Y: g[:, :, None] @ Y @ g.conj().swapaxes(-1, -2)[:, :, None]
+    b2 = op.prepare(r(X), g @ U @ np.roll(g, -1, 1).conj().swapaxes(-1, -2))
+    assert np.allclose(op.apply(r(f), b2), r(op.apply(f, b)))
+    # derivatives
+    FX, FU = op.force(h, f, b)
+    dX, p, e = random_hermitian(xp, X.shape[:3], 3), random_hermitian(xp, U.shape[:2], 3), 1e-5
+    val = lambda s: dot(h, op.apply(f, op.prepare(X + s * dX, expi(s * p) @ U))).real
+    tr = lambda a, c: (a * c.swapaxes(-1, -2)).sum((-1, -2)).real
+    assert np.allclose((val(e) - val(-e)) / 2 / e, tr(FX, dX).sum((1, 2)) + tr(FU, p).sum(1), rtol=1e-6)
+
+
+@pytest.mark.parametrize("D", [2, 3, 5, 9])
+def test_free_spectrum_and_antisymmetry(D):
+    L, N, a = 4, 2, 0.4
+    op = AdjointFermion(D, L, a)
+    U = np.broadcast_to(np.eye(N, dtype=complex), (1, L, N, N))
+    X = np.zeros((1, L, D, N, N), complex)
+    sv = np.sort(np.linalg.svd(op.dense(X, U)[0], compute_uv=False))
+    p = np.pi * (2 * np.arange(L) + 1) / L
+    assert np.allclose(sv, np.sort(np.repeat(2 * abs(np.sin(p / 2)), 2 * (D - 1) * N * N)))  # no doublers
+    # det M is a square: eigenvalues of M times its charge conjugation come in pairs, so |det M|^(1/2) is smooth
+    _, X, U, *_ = fields(D, L=3, N=2, C=1)
+    op = AdjointFermion(D, 3, a)
+    s, ld = np.linalg.slogdet(op.dense(X, U)[0])
+    s2, ld2 = np.linalg.slogdet(op.dense(-X.conj(), U.conj())[0])
+    assert np.isclose(ld, ld2)
+
+
+@pytest.mark.parametrize("D", [2, 3, 5])
+def test_exact_model_forces(D):
+    import matrixmc as mm
+
+    m = mm.SuperQM(2, D=D, T=0.8, sites=3)
+    xp, X, U, *_ = fields(D, L=3, N=2, C=2)
+    s = {"X": 0.7 * X, "U": U}
+    F = m.action_and_force(s)[1]
+    dX, p, e = random_hermitian(xp, X.shape[:3], 2), random_hermitian(xp, U.shape[:2], 2), 1e-5
+    val = lambda t: m.action({"X": s["X"] + t * dX, "U": expi(t * p) @ U})
+    tr = lambda a, c: (a * c.swapaxes(-1, -2)).sum((-1, -2)).real
+    assert np.allclose((val(e) - val(-e)) / 2 / e, tr(F["X"], dX).sum((1, 2)) + tr(F["U"], p).sum(1), rtol=1e-6)

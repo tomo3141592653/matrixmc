@@ -343,6 +343,45 @@ class GaugedQM(Model):
         return out
 
 
+class SuperQM(GaugedQM):
+    """Gauged matrix quantum mechanics with fermions: super Yang-Mills theory with D = 2, 3, 5 or 9 matrices.
+
+    S = N int dt Tr( 1/2 (D_t Xa)^2 - 1/4 [Xa,Xb]^2 ) - 1/2 log |det M|, with M from :class:`~matrixmc.fermions.AdjointFermion`.
+    D = 9 is the BFSS model. The phase of the Pfaffian is left out. With ``fermions="exact"`` the determinant is
+    computed from the full matrix, of size 2(D-1) sites N^2: slow, for small systems and for checks.
+
+    The matrices can escape along commuting directions at finite N; watch ``trX2``.
+    """
+
+    def __init__(self, N, D=9, T=1.0, sites=8, kinetic="simple", antiperiodic=True, fermions="exact"):
+        super().__init__(N, D=D, T=T, sites=sites, kinetic=kinetic)
+        from .fermions import AdjointFermion
+
+        if fermions != "exact":
+            raise ValueError("fermions must be 'exact'")
+        self.fermion = AdjointFermion(D, sites, self.a, kinetic, antiperiodic)
+
+    def action_and_force(self, state):
+        S, F = super().action_and_force(state)
+        logdet, _, FX, FU = self.fermion.log_det(state["X"], state["U"])
+        return S - logdet / 2, {"X": F["X"] - FX / 2, "U": F["U"] - FU / 2}
+
+    def observables(self, state):
+        bosonic = GaugedQM.action_and_force(self, state)[0]
+        X, N = state["X"], self.N
+        dof = self.D * self.sites * (N**2 - 1)
+        return {
+            # from the scaling of the lattice action with the lattice spacing
+            "energy": 1.5 * self.T * (dof - 2 * bosonic) / N**2,
+            "trX2": norm2(X).sum(-1).mean(-1) / N,
+            "trF2": 4 * self.V.parts(X)["S4"].mean(-1) / N,
+            "polyakov": abs(trace(holonomy(state["U"]))) / N,
+        }
+
+    def exact(self):
+        return {}
+
+
 def BFSS(N, T=1.0, sites=16, D=9, kinetic="simple"):
     """Bosonic BFSS model: :class:`GaugedQM` with D=9 massless matrices."""
     return GaugedQM(N, D=D, T=T, sites=sites, kinetic=kinetic)
