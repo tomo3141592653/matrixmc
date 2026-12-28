@@ -260,10 +260,12 @@ def sample(model: Model, n=1000, chains=8, warmup=None, seed=None, start="cold",
     where = xp.torch.where if backend == "torch" else np.where
     exp = xp.torch.exp if backend == "torch" else np.exp
 
-    S, F = _forces(model, state)
+    S = F = None
     data, configs, boltz, acc = {}, {k: [] for k in model.fields}, [], 0.0
     stuck, longest = np.zeros(chains, int), 0
     for it in range(-warmup, n):
+        if model.refresh(state, xp) or F is None:
+            S, F = _forces(model, state)
         P = random_momenta(model, chains, xp)
         tau = length * (0.8 + 0.4 * float(xp.uniform((1,))[0]))
         steps = _steps(tau, eps)

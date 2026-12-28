@@ -62,7 +62,7 @@ def test_free_spectrum_and_antisymmetry(D):
 def test_exact_model_forces(D):
     import matrixmc as mm
 
-    m = mm.SuperQM(2, D=D, T=0.8, sites=3)
+    m = mm.SuperQM(2, D=D, T=0.8, sites=3, fermions="exact")
     xp, X, U, *_ = fields(D, L=3, N=2, C=2)
     s = {"X": 0.7 * X, "U": U}
     F = m.action_and_force(s)[1]
@@ -70,3 +70,24 @@ def test_exact_model_forces(D):
     val = lambda t: m.action({"X": s["X"] + t * dX, "U": expi(t * p) @ U})
     tr = lambda a, c: (a * c.swapaxes(-1, -2)).sum((-1, -2)).real
     assert np.allclose((val(e) - val(-e)) / 2 / e, tr(F["X"], dX).sum((1, 2)) + tr(F["U"], p).sum(1), rtol=1e-6)
+
+
+def test_pseudofermion_action_and_force():
+    from matrixmc.fermions import PseudoFermion
+
+    xp, X, U, *_ = fields(3, L=3, N=2, C=2)
+    X = 0.7 * X
+    op = AdjointFermion(3, 3, 0.4)
+    pf = PseudoFermion(op, condition=1e6, cg_tol=1e-12)
+    pf.refresh(X, U, xp)
+    assert pf.check < 1e-6
+    S, FX, FU = pf.action_and_force(X, U)
+    # against the eigenvalues of M^+ M
+    M = op.dense(X, U)
+    w, v = np.linalg.eigh(M.conj().swapaxes(1, 2) @ M)
+    amp = abs(np.einsum("cik,ci->ck", v.conj(), pf.phi.reshape(2, -1))) ** 2
+    assert np.allclose(S, (amp * w**-0.25).sum(1), rtol=1e-6)
+    dX, p, e = random_hermitian(xp, X.shape[:3], 2), random_hermitian(xp, U.shape[:2], 2), 1e-4
+    val = lambda t: pf.action_and_force(X + t * dX, expi(t * p) @ U)[0]
+    tr = lambda a, c: (a * c.swapaxes(-1, -2)).sum((-1, -2)).real
+    assert np.allclose((val(e) - val(-e)) / 2 / e, tr(FX, dX).sum((1, 2)) + tr(FU, p).sum(1), rtol=1e-5)

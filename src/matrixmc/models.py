@@ -47,6 +47,10 @@ class Model:
     def action(self, state):
         return self.action_and_force(state)[0]
 
+    def refresh(self, state, backend) -> bool:
+        """Draw auxiliary fields before a trajectory. Return True if this changes the action."""
+        return False
+
     def observables(self, state) -> dict:
         """Quantities recorded after every trajectory, each of shape ``(chains,)``."""
         return {}
@@ -347,22 +351,42 @@ class SuperQM(GaugedQM):
     """Gauged matrix quantum mechanics with fermions: super Yang-Mills theory with D = 2, 3, 5 or 9 matrices.
 
     S = N int dt Tr( 1/2 (D_t Xa)^2 - 1/4 [Xa,Xb]^2 ) - 1/2 log |det M|, with M from :class:`~matrixmc.fermions.AdjointFermion`.
-    D = 9 is the BFSS model. The phase of the Pfaffian is left out. With ``fermions="exact"`` the determinant is
-    computed from the full matrix, of size 2(D-1) sites N^2: slow, for small systems and for checks.
+    D = 9 is the BFSS model. The phase of the Pfaffian is left out. ``fermions="rational"`` uses pseudofermions and a
+    rational approximation (RHMC); ``condition`` is the ratio of the largest to the smallest eigenvalue of M^+ M it covers.
+    ``fermions="exact"`` computes the determinant of the full matrix, of size 2(D-1) sites N^2: slow, for small
+    systems and for checks.
 
     The matrices can escape along commuting directions at finite N; watch ``trX2``.
     """
 
-    def __init__(self, N, D=9, T=1.0, sites=8, kinetic="simple", antiperiodic=True, fermions="exact"):
+    def __init__(self, N, D=9, T=1.0, sites=8, kinetic="simple", antiperiodic=True, fermions="rational",
+                 condition=1e5):
         super().__init__(N, D=D, T=T, sites=sites, kinetic=kinetic)
-        from .fermions import AdjointFermion
+        from .fermions import AdjointFermion, PseudoFermion
 
-        if fermions != "exact":
-            raise ValueError("fermions must be 'exact'")
+        if fermions not in ("rational", "exact"):
+            raise ValueError("fermions must be 'rational' or 'exact'")
         self.fermion = AdjointFermion(D, sites, self.a, kinetic, antiperiodic)
+        self.pseudo = PseudoFermion(self.fermion, condition) if fermions == "rational" else None
+
+    def refresh(self, state, backend):
+        """New pseudofermions at the start of a trajectory. Returns False if there are none."""
+        if self.pseudo is None:
+            return False
+        self.pseudo.refresh(state["X"], state["U"], backend)
+        return True
+
+    def notes(self):
+        if self.pseudo and self.pseudo.check > 1e-4:
+            return [f"eigenvalues of the fermion operator left the range of the rational approximation (error {self.pseudo.check:.1e}); "
+                    "raise condition"]
+        return []
 
     def action_and_force(self, state):
         S, F = super().action_and_force(state)
+        if self.pseudo:
+            Sf, FX, FU = self.pseudo.action_and_force(state["X"], state["U"])
+            return S + Sf, {"X": F["X"] + FX, "U": F["U"] + FU}
         logdet, _, FX, FU = self.fermion.log_det(state["X"], state["U"])
         return S - logdet / 2, {"X": F["X"] - FX / 2, "U": F["U"] - FU / 2}
 
