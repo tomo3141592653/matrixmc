@@ -80,7 +80,7 @@ def test_pseudofermion_action_and_force(backend):
     xp, X, U, *_ = fields(3, L=3, N=2, C=2)
     X = 0.7 * X
     op = AdjointFermion(3, 3, 0.4)
-    pf = PseudoFermion(op, condition=1e6, cg_tol=1e-12, force_tol=1e-9)
+    pf = PseudoFermion(op, condition=1e6, cg_tol=1e-12, force_tol=1e-8)
     if backend == "torch":
         pytest.importorskip("torch")
         xt = TorchBackend(0)
@@ -122,3 +122,48 @@ def test_rational_hmc_conserves_energy_and_is_reversible():
     assert dH[1] < 0.35 * dH[0]
     back, Q, _, _ = hmc.integrate(m, t, {k: -v for k, v in Q.items()}, 0.4 / steps, steps)
     assert np.allclose(back["X"], s["X"], atol=2e-5)
+
+
+@pytest.mark.parametrize("D", [2, 3, 5, 9])
+def test_pfaffian_exists(D):
+    # a matrix C with C gamma_a = gamma_a^T C makes C M antisymmetric, so the integral over the spinors is a Pfaffian
+    g, n = gamma_matrices(D), 2 * (D - 1)
+    eqs = [np.kron(np.eye(n), h.T) - np.kron(h.T, np.eye(n)) for h in g]
+    sv, V = np.linalg.svd(np.concatenate(eqs))[1:]
+    V = V[sv < 1e-10].conj()
+    C = (np.random.default_rng(0).normal(size=len(V)) @ V).reshape(n, n)
+    C = C + C.T
+    assert max(abs(C @ h - h.T @ C).max() for h in g) < 1e-12 and np.linalg.cond(C) < 1e3
+    _, X, U, *_ = fields(D, L=3, N=2, C=1)
+    M = AdjointFermion(D, 3, 0.4).dense(X, U)[0]
+    transpose = np.arange(4).reshape(2, 2).T.ravel()  # Tr(f g) pairs the entries ij and ji
+    B = np.kron(np.eye(3), np.kron(C, np.eye(4)[transpose])) @ M
+    assert np.allclose(B, -B.T)
+
+
+@pytest.mark.parametrize("kinetic", ["simple", "forward2"])
+@pytest.mark.parametrize("D", [2, 3, 5, 9])
+def test_mass_from_commuting_matrices(D, kinetic):
+    # Separated diagonal matrices give the off-diagonal fermions the mass x: |det M| ~ (2 cosh(beta x / 2))^(2(D-1))
+    beta, x, out = 1.0, 2.0, []
+    for L in (32, 64):
+        X = np.zeros((1, L, D, 2, 2), complex)
+        X[:, :, 0] = np.diag([x / 2, -x / 2])
+        U = np.broadcast_to(np.eye(2, dtype=complex), (1, L, 2, 2))
+        op = AdjointFermion(D, L, beta / L, kinetic)
+        logdet = lambda X: _logdet_momentum(op, X, U)
+        out.append((logdet(X) - logdet(0 * X)) / (2 * 2 * (D - 1)))
+    limit = 2 * out[1] - out[0]  # the error is linear in the spacing for both, from the largest momenta
+    assert limit == pytest.approx(np.log(np.cosh(beta * x / 2)), abs=0.01)
+
+
+def _logdet_momentum(op, X, U):
+    """log |det M| for fields that do not depend on time, one momentum at a time."""
+    L, n = op.sites, 2 * (op.D - 1)
+    e = np.zeros((1, 4 * n, L, n, 2, 2), complex)
+    e.reshape(1, 4 * n, L, 4 * n)[0, np.arange(4 * n), 0, np.arange(4 * n)] = 1
+    row = op.apply(e, op.prepare(X[:, None], U[:, None])).reshape(4 * n, L, 4 * n)
+    t = np.arange(L)
+    p = np.pi * (2 * np.arange(L) + 1) / L
+    blocks = np.einsum("pt,itj->pij", np.exp(-1j * p[:, None] * t), row)
+    return np.linalg.slogdet(blocks)[1].sum()

@@ -1,10 +1,10 @@
 """Adjoint fermions of dimensionally reduced super Yang-Mills theory on a time lattice.
 
-In the continuum the operator is  M = D_t + i gamma_a [X_a, .]  acting on 2(D-1) real spinor components, for
+In the continuum the operator is  M = D_t + gamma_a [X_a, .]  acting on 2(D-1) real spinor components, for
 D = 2, 3, 5, 9 matrices. On the lattice D_t becomes a forward difference on one half of the spinor and a
 backward difference on the other half:
 
-    M = (D_+ + D_-)/2 + A (D_+ - D_-)/2 + i a gamma_a [X_a, .],      A = i gamma_{D-1} gamma_D,
+    M = (D_+ + D_-)/2 + A (D_+ - D_-)/2 + a gamma_a [X_a, .],      A = i gamma_{D-1} gamma_D,
 
 which removes the doublers and keeps M antisymmetric as a bilinear form. The matrices X_{D-1} and X_D are treated
 differently from the others at finite lattice spacing. The Pfaffian has absolute value |det M|^(1/2).
@@ -69,14 +69,14 @@ class AdjointFermion:
         s = self._const("sign", f)[:, None, None, None]
         return roll(s * (b["Vd"] @ f @ b["V"]), 1, -4)
 
-    def _yukawa(self, f, b, sign):
-        # i a gamma_a [X_a, f]; sign = -1 for the adjoint (the term is anti-Hermitian)
+    def _yukawa(self, f, b):
+        # a gamma_a [X_a, f], a Hermitian operator
         *lead, n, N, _ = f.shape
         left = (b["G"] @ f.reshape(*lead, n * N, N)).reshape(f.shape)
         # f X with spinor contraction: transpose colour so that the same product can be used
         ft = f.swapaxes(-1, -2)
         right = (b["GT"] @ ft.reshape(*lead, n * N, N)).reshape(f.shape).swapaxes(-1, -2)
-        return (sign * 1j * self.a) * (left - right)
+        return self.a * (left - right)
 
     def prepare(self, X, U):
         """What ``apply`` needs to know about X (..., sites, D, N, N) and U (..., sites, N, N)."""
@@ -104,10 +104,10 @@ class AdjointFermion:
         return ((1 + A) * P + (1 - A) * Q) / 2
 
     def apply(self, f, b):
-        return self._hop(f, b, False) + self._yukawa(f, b, 1)
+        return self._hop(f, b, False) + self._yukawa(f, b)
 
     def apply_dagger(self, f, b):
-        return self._hop(f, b, True) + self._yukawa(f, b, -1)
+        return self._hop(f, b, True) + self._yukawa(f, b)
 
     def force(self, left, right, b):
         """F_X, F_U with d Re<left, M right> = sum Tr(F_X dX) + sum Tr(F_U p) for U -> exp(i p) U.
@@ -116,7 +116,7 @@ class AdjointFermion:
         """
         g = self._const("gamma", right)
         *lead, n, N, _ = right.shape
-        # Re Tr( l^+ i a gamma [dX, r] ) = Re Tr dX i a gamma_xy ( r_y l_x^+ - l_x^+ r_y )
+        # Re Tr( l^+ a gamma [dX, r] ) = Re Tr dX a gamma_xy ( r_y l_x^+ - l_x^+ r_y )
         gg = g.reshape(self.D, n * n)
 
         def contract(P):  # sum_xy gamma_xy P[y i, x j]
@@ -125,7 +125,7 @@ class AdjointFermion:
 
         l, r = left.reshape(*lead, n * N, N), right.reshape(*lead, n * N, N)
         lt, rt = left.swapaxes(-1, -2).reshape(*lead, n * N, N), right.swapaxes(-1, -2).reshape(*lead, n * N, N)
-        FX = herm(1j * self.a * (contract(r @ dag(l)) - contract(rt @ dag(lt)).swapaxes(-1, -2)))
+        FX = herm(self.a * (contract(r @ dag(l)) - contract(rt @ dag(lt)).swapaxes(-1, -2)))
         c0, c1, c2 = self.c
         A = self._const("A", right)[:, None, None]
         lp, lm = (1 + A) / 2 * left, (1 - A) / 2 * left
