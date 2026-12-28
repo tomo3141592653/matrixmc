@@ -1,0 +1,54 @@
+# Validation
+
+`pytest` compares every force with numerical derivatives, checks reversibility, step-size scaling, gauge invariance and the
+agreement of the NumPy and PyTorch code, and compares short simulations with exact finite-N results. The tables below are longer runs
+against numbers that do not come from this package. Errors are statistical, in units of the last digits.
+
+## Bosonic models
+
+| quantity | matrixmc | reference |
+|---|---|---|
+| two matrices, g = h = 1: ⟨Tr A²⟩/N at N=32 | 0.42152(31) | 0.421784 (large N, arXiv:2108.04830) |
+| the same: ⟨Tr A⁴⟩/N at N=32 | 0.33326(51) | 0.333342 (large N, arXiv:2108.04830) |
+| SU(2), two matrices, mass 1: ground-state energy at λ=0.5 | 3.289(11) | 3.297 (Hamiltonian truncation, arXiv:2108.02942) |
+| the same at λ=2 | 3.873(17) | 3.854 (Hamiltonian truncation, arXiv:2108.02942) |
+| quantum mechanics of two matrices, mass 1: ⟨Tr X²⟩/N, extrapolated from N = 6, 12 and 16, 32 sites at T = 0.25 | 0.77833(60) | 0.778009 (large-N bootstrap, arXiv:2507.21007) |
+| the same: energy E/N² | 1.1728(12) | 1.172098 (large-N bootstrap, arXiv:2507.21007) |
+| (1,0) Dirac ensemble, g = −3: ⟨Tr H²⟩/N at N=32 | 0.40058(25) | 0.40039 (large-N saddle point) |
+| Yang–Mills, D=4, N=48: action | 0.9998(11) | 0.99957 (exact) |
+
+![Comparison with arXiv:0901.4073](branes.png)
+
+Lines: figures of arXiv:0901.4073. Points: matrixmc.
+
+## Integrals with fermions
+
+Polarized IKKT model, N = 2, 32 chains of 3000 trajectories, d log Z/dΩ. The exact values come from supersymmetric localization
+(arXiv:2411.18678) and are implemented in `matrixmc.exact.polarized_ikkt`.
+
+| Ω | matrixmc | exact |
+|---|---|---|
+| 2 | −0.833(25) | −0.8407 |
+| 4 | −0.091(11) | −0.0847 |
+| 7 | 2.177(10), not converged | 2.2307 |
+
+At Ω = 7 the result is 5.5 standard errors off. The package warned that the chains disagree: those started from a fuzzy sphere give 2.218,
+those started at random 2.135. We take this as slow exchange between the two kinds of configurations, but have not yet shown it with a
+longer run. The chains at Ω = 2 had not mixed completely in Tr F² either.
+
+## Quantum mechanics with fermions
+
+Done: free fermions on the lattice have no doublers; constant commuting matrices give the determinant (2 cosh(x/2T))^n in the continuum
+limit; C·M is antisymmetric for a charge conjugation matrix C; the zero-point energies of bosons and fermions cancel around the
+fuzzy-sphere vacua of the BMN model.
+
+Pseudofermions against the full determinant (N = 2, three matrices with mass 2, T = 1, 3 sites, two pairs of runs combined):
+
+| | rational | exact determinant |
+|---|---|---|
+| energy | 2.268(14) | 2.281(18) |
+| trX2 | 0.6100(12) | 0.6097(13) |
+| trF2 | 0.5899(25) | 0.5868(30) |
+| polyakov | 0.7655(11) | 0.7665(12) |
+
+Not finished: energies of the BFSS model at N = 16 against arXiv:1606.04951.

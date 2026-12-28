@@ -22,6 +22,8 @@ trX2              2.2065(28)     1.5
 You get many chains at once, a tuned step size, error bars that include autocorrelation, and the exact
 finite-*N* value wherever one is known.
 
+The [guide](docs/index.md) has [a tour of the models](docs/physics.md) with their physics and the papers to read, and explains how to read the results, fermions, and how to add a model of your own.
+
 ## Install
 
 ```
@@ -36,6 +38,8 @@ pip install "matrixmc[torch] @ git+https://github.com/tomo3141592653/matrixmc"  
 | `YangMills(N, D, mass2, myers)` | S = N Tr(−¼[X,X]² + ½m²X² + (2iα/3) ε XXX); fuzzy spheres with `myers` |
 | `BFSS(N, T, sites)`, `BMN(N, mu, T, sites)` | bosonic parts, gauge field on a periodic time lattice |
 | `GaugedQM(N, D, T, sites, mass2, myers, potential, gauged)` | any number of matrices and masses, any polynomial potential, with or without the gauge field |
+| `BFSS(..., fermions="rational")`, `BMN(..., fermions="rational")` | the supersymmetric models (RHMC, without the phase of the Pfaffian); [comparison with published energies not finished](docs/fermions.md) |
+| `SuperYangMills(N, D)`, `PolarizedIKKT(N, omega)` | super Yang–Mills integrals with D = 4, 6, 10 (IKKT) and the polarized IKKT model |
 | `EguchiKawai(N, D, lam, twist)` | reduced lattice gauge theory, unitary matrices, twisted or not |
 | `OneMatrix(N, coeffs)`, `GrossWitten(N, lam)` | exactly solvable; good for learning and testing |
 | `WordModel(N, {"AA": 0.5, "BB": 0.5, "ABAB": -h, "AABB": h})` | any polynomial in Hermitian matrices, no derivatives to work out; `"AA\|BB"` is a product of traces, `fixed=` adds constant matrices |
@@ -59,20 +63,8 @@ The notebooks in `examples/` cover each area in a few cells: a [quick start](exa
 
 ## Checks
 
-`pytest` runs in about a minute. It compares every force with numerical derivatives, checks reversibility, step-size
-scaling, gauge invariance and agreement of the NumPy and PyTorch code, and compares simulations with exact finite-*N*
-results. Against published numbers:
-
-| quantity | matrixmc | reference |
-|---|---|---|
-| two matrices, g = h = 1: ⟨Tr A²⟩/N at N=32 | 0.42152(31) | 0.421784 (large N, arXiv:2108.04830) |
-| the same: ⟨Tr A⁴⟩/N at N=32 | 0.33326(51) | 0.333342 (large N, arXiv:2108.04830) |
-| SU(2), two matrices, mass 1: ground-state energy at λ=0.5 | 3.289(11) | 3.297 (Hamiltonian truncation, arXiv:2108.02942) |
-| the same at λ=2 | 3.873(17) | 3.854 (Hamiltonian truncation, arXiv:2108.02942) |
-| quantum mechanics of two matrices, mass 1: ⟨Tr X²⟩/N, extrapolated from N = 6, 12 and 16, 32 sites at T = 0.25 | 0.77833(60) | 0.778009 (large-N bootstrap, arXiv:2507.21007) |
-| the same: energy E/N² | 1.1728(12) | 1.172098 (large-N bootstrap, arXiv:2507.21007) |
-| (1,0) Dirac ensemble, g = −3: ⟨Tr H²⟩/N at N=32 | 0.40058(25) | 0.40039 (large-N saddle point) |
-| Yang–Mills, D=4, N=48: action | 0.9998(11) | 0.99957 (exact) |
+`pytest` compares every force with numerical derivatives and simulations with exact finite-*N* results. Longer runs against published
+numbers, bosonic and with fermions, are in [docs/validation.md](docs/validation.md).
 
 ![Comparison with arXiv:0901.4073](docs/branes.png)
 
@@ -103,12 +95,22 @@ one core of a Ryzen 5 3600, GeForce RTX 2060, double precision, on a machine tha
 | 16 | 4.4 | 2.2 |
 | 32 | 23–33 | 3.5 |
 
-## Not included, and where to find it
+## What it can and cannot do
 
-There are no fermions here. For the IKKT model with fermions and its polarised deformations use
-[matrix-hmc](https://github.com/harish02murali/matrix-hmc) (PyTorch). For supersymmetric BFSS/BMN use
-[SYM1DMMMT](https://github.com/gbergner/SYM1DMMMT) (Fortran) or [susy](https://github.com/daschaich/susy) (C), which also covers
-higher-dimensional theories. R. G. Jha's [lectures](https://arxiv.org/abs/2111.02410) are a good introduction with short scripts.
+| | |
+|---|---|
+| bosonic matrix integrals and quantum mechanics | yes |
+| fermions in the adjoint representation, weight \|Pf M\| | yes |
+| phase of the Pfaffian | only for small matrices, as a measurement |
+| complex actions, Lorentzian IKKT (complex Langevin) | no |
+| Eguchi–Kawai with adjoint fermions, partial reduction | no |
+| ground states from the Hamiltonian, bootstrap bounds | no |
+| one matrix spread over several GPUs or machines | no |
+
+Other programs: [SYM1DMMMT](https://github.com/gbergner/SYM1DMMMT) (Fortran, BFSS/BMN on clusters and GPUs),
+[susy](https://github.com/daschaich/susy) (C, supersymmetric lattice theories in 0+1 and more dimensions),
+[matrix-hmc](https://github.com/harish02murali/matrix-hmc) (PyTorch, IKKT and polarised deformations). R. G. Jha's
+[lectures](https://arxiv.org/abs/2111.02410) are a good introduction with short scripts.
 
 ## References
 
@@ -119,6 +121,9 @@ The code was written from the formulas in these papers.
 * N. Kawahara, J. Nishimura, S. Takeuchi, *Phase structure of matrix quantum mechanics at finite temperature*, arXiv:0706.3517
 * E. Rinaldi et al., *Matrix model simulations using quantum computing, deep learning, and lattice Monte Carlo*, arXiv:2108.02942
 * V. Kazakov, Z. Zheng, *Analytic and numerical bootstrap for one-matrix model and "unsolvable" two-matrix model*, arXiv:2108.04830
+* E. Berkowitz et al., *Precision lattice test of the gauge/gravity duality at large-N*, arXiv:1606.04951
+* S. Pateloudis et al., *Precision test of gauge/gravity duality in D0-brane matrix model at low temperature*, arXiv:2210.04881
+* S. Komatsu, A. Martina, J. Penedones, A. Vuignier, X. Zhao, *Einstein gravity from a matrix integral, Part II*, arXiv:2411.18678
 * U. Wolff, *Monte Carlo errors with less errors*, hep-lat/0306017
 
 We compared results with M. Hanada's public
