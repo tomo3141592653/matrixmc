@@ -304,3 +304,23 @@ def yang_mills_su2_complex(D, c0, c1, m0, m1, points=70):
     z = f.sum()
     # X_1 is Gaussian with precision 2 g_k in direction k
     return complex((f * sum(1 / (2 * q) for q in g)).sum() / z / 2), complex((f * tr).sum() / z / 2)
+
+
+def eguchi_kawai_su2_adjoint(lam, kappa, flavors=1, twist=0, points=24):
+    """Average plaquette of :class:`~matrixmc.AdjointEguchiKawai` for N = 2 and D = 2, by numerical integration."""
+    from .fermions import WilsonFermion
+
+    x, w = np.polynomial.legendre.leggauss(points)
+    t, wt = np.pi * (x + 1) / 2, w
+    # U1 = exp(i t1 s3), U2 = exp(i t2 (cos b s3 + sin b s1)), Haar measure sin^2 t1 sin^2 t2 d cos b
+    a, b, c = (q.ravel() for q in np.meshgrid(t, t, x, indexing="ij"))
+    W = (wt[:, None, None] * wt[:, None] * w).ravel() * np.sin(a) ** 2 * np.sin(b) ** 2
+    s1, s3, one = np.array([[0, 1], [1, 0]]), np.diag([1, -1]), np.eye(2)
+    f = lambda q: q[:, None, None]
+    U1 = f(np.cos(a)) * one + 1j * f(np.sin(a)) * s3
+    U2 = f(np.cos(b)) * one + 1j * f(np.sin(b)) * (f(c) * s3 + f(np.sqrt(1 - c**2)) * s1)
+    U = np.stack([U1, U2], 1)
+    P = (-1) ** twist * np.einsum("cij,cjk,clk,cil->c", U1, U2, U1.conj(), U2.conj()).real / 2
+    logdet = np.linalg.slogdet(WilsonFermion(2, kappa).dense(U))[1]
+    W = W * np.exp(8 / lam * (P - 1) + flavors * logdet)
+    return float((W * P).sum() / W.sum())

@@ -243,10 +243,101 @@ class PointFermion(AdjointFermion):
         return logdet, phase, herm(F)[:, None], 0 * U
 
 
+class WilsonFermion(AdjointFermion):
+    """Wilson fermions in the adjoint representation on one lattice site with links U_1, ..., U_D (D = 2, 3, 4):
+
+        M f = f - kappa sum_a [ (1 - gamma_a) U_a f U_a^+ + (1 + gamma_a) U_a^+ f U_a ]
+
+    for traceless f. ``flavors`` Dirac flavors (1/2 for one Majorana flavor) have the weight |det M|^flavors. It is split
+    evenly over ``sites`` pseudofermion fields, none with a power of M^+ M above 1/2.
+    """
+
+    def __init__(self, D, kappa, flavors=1):
+        if D not in (2, 3, 4):
+            raise ValueError("Wilson fermions are implemented for D = 2, 3 and 4")
+        if not (flavors > 0 and 2 * flavors == int(2 * flavors)):
+            raise ValueError("flavors must be a positive multiple of 1/2")
+        self.D, self.kappa, self.flavors, self.mass = D, float(kappa), flavors, 0.0
+        s = _PAULI[:3]
+        if D == 4:
+            g = [np.kron(s[1], a) for a in s] + [np.kron(s[0], np.eye(2))]
+        else:
+            g = s[:D]
+        self.gamma = np.array(g, dtype=complex)
+        self.n = self.gamma.shape[-1]
+        self.sites = int(np.ceil(flavors))
+        self.power = flavors / 2 / self.sites
+        self._cache = {}
+
+    def prepare(self, U, _=None):
+        """``U`` has shape (..., D, N, N)."""
+        V = U[..., None, :, :, :]
+        return {"V": V, "Vd": dag(V)}
+
+    def _spin(self, a, f):
+        n, N = self.n, f.shape[-1]
+        return (self._const("gamma", f)[a] @ f.reshape(*f.shape[:-2], N * N)).reshape(f.shape)
+
+    def _apply(self, f, b, sign):
+        out = f
+        for a in range(self.D):
+            V, Vd = b["V"][..., a, None, :, :], b["Vd"][..., a, None, :, :]
+            F, B = V @ f @ Vd, Vd @ f @ V
+            out = out - self.kappa * (F + B - sign * self._spin(a, F - B))
+        return out
+
+    def apply(self, f, b):
+        return self._apply(f, b, 1)
+
+    def apply_dagger(self, f, b):
+        return self._apply(f, b, -1)
+
+    def force(self, left, right, b):
+        """F_U with d Re<left, M right> = sum Tr(F_U p) for U -> exp(i p) U, and zero for the absent second field."""
+        out = []
+        ld = dag(left)
+        for a in range(self.D):
+            V, Vd = b["V"][..., a, None, :, :], b["Vd"][..., a, None, :, :]
+            # the spin matrices (1 -+ gamma) are Hermitian and act on the left field
+            G = self._spin(a, left)
+            Y, L = V @ right @ Vd, dag(left - G)
+            K = V @ dag(left + G) @ Vd
+            f = Y @ L - L @ Y - (right @ K - K @ right)
+            out.append(herm(-1j * self.kappa * f).sum((-4, -3)))
+        F = [f[..., None, :, :] for f in out]
+        if is_torch(right):
+            import torch
+
+            F = torch.cat(F, -3)
+        else:
+            F = np.concatenate(F, -3)
+        return F, 0 * F
+
+    def dense(self, U, _=None):
+        """M on traceless matrices, and one on the traces, for one flavor."""
+        n, N = self.n, U.shape[-1]
+        size = n * N * N
+        e = np.broadcast_to(np.eye(size, dtype=complex).reshape(1, size, 1, n, N, N), (len(U), size, 1, n, N, N))
+        t = traceless(e)
+        return (self.apply(t, self.prepare(U[:, None])) + e - t).reshape(len(U), size, size).swapaxes(1, 2)
+
+    def log_det(self, U, _=None):
+        """log |det M|, the phase of det M and the force of log |det M| for one flavor (dense; for small N)."""
+        M = self.dense(U)
+        phase, logdet = np.linalg.slogdet(M)
+        n, N, size = self.n, U.shape[-1], M.shape[-1]
+        bad = ~np.isfinite(logdet)
+        M, logdet = np.where(bad[:, None, None], np.eye(size), M), np.where(bad, np.nan, logdet)
+        left = dag(np.linalg.inv(M)).swapaxes(1, 2).reshape(len(U), size, 1, n, N, N)
+        e = np.eye(size, dtype=complex).reshape(1, size, 1, n, N, N)
+        F, _ = self.force(left, np.broadcast_to(traceless(e), left.shape), self.prepare(U[:, None]))
+        return logdet, phase, F.sum(1), None
+
+
 class PseudoFermion:
     """|det M|^(1/2) = det(M^+ M)^(1/4) as a Gaussian integral over bosonic fields phi, for the rational HMC.
 
-    The weight is exp(-phi^+ K^(-1/4) phi) with K = M^+ M. The powers of K are rational functions on
+    The weight is exp(-phi^+ K^(-p) phi) with K = M^+ M and p = 1/4, or p = ``op.power`` if the operator has it. The powers of K are rational functions on
     [bound / condition, bound], where ``bound`` follows the largest eigenvalue. ``check`` holds the largest relative
     deviation of phi^+ K^(-1/4) phi from its value in the heat bath: it grows when an eigenvalue leaves the interval.
 
@@ -256,6 +347,7 @@ class PseudoFermion:
 
     def __init__(self, op, condition=1e5, tol=1e-7, cg_tol=1e-9, force_tol=1e-5, single=False):
         self.op, self.condition, self.tol = op, condition, tol
+        self.p = getattr(op, "power", 0.25)
         self.cg_tol, self.force_tol, self.single = cg_tol, force_tol, single
         self.phi, self.bound, self.start, self.check = None, None, None, 0.0
         self.iterations = {"heat bath": 0, "force": 0, "action": 0}
@@ -284,7 +376,7 @@ class PseudoFermion:
         eta = traceless((backend.normal(shape) + 1j * backend.normal(shape)) / 2**0.5)
         # power iteration underestimates; the margin also covers the change along a trajectory
         self.bound = 2.0 ** np.ceil(np.log2(1.5 * self._largest(K, eta)))
-        v, c, x = self._power(K, 0.125, eta, self.tol, self.cg_tol, "heat bath")
+        v, c, x = self._power(K, self.p / 2, eta, self.tol, self.cg_tol, "heat bath")
         self.phi = v + _combine(c, x)
         self.start = _norm2(eta)
         S = self.action(X, U)
@@ -294,7 +386,7 @@ class PseudoFermion:
 
     def action(self, X, U):
         K = self._K(self.op.prepare(X, U))
-        v, c, x = self._power(K, -0.25, self.phi, self.tol, self.cg_tol, "action")
+        v, c, x = self._power(K, -self.p, self.phi, self.tol, self.cg_tol, "action")
         return _inner(self.phi, v + _combine(c, x))
 
     def force(self, X, U):
@@ -305,7 +397,7 @@ class PseudoFermion:
         if self.single:
             X, U, phi = to(X, low), to(U, low), to(phi, low)
         b = self.op.prepare(X, U)
-        _, c, x = self._power(self._K(b), -0.25, phi, self.force_tol, self.force_tol, "force")
+        _, c, x = self._power(self._K(b), -self.p, phi, self.force_tol, self.force_tol, "force")
         # dS = -sum_k c_k 2 Re < M x_k, dM x_k >
         b = {k: a[:, None] for k, a in b.items()}
         FX, FU = self.op.force(_weights(-2 * c, x) * self.op.apply(x, b), x, b)
@@ -314,7 +406,7 @@ class PseudoFermion:
     def mass_term(self, X, U):
         """The derivative of the action with respect to log(mass)."""
         b = self.op.prepare(X, U)
-        _, c, x = self._power(self._K(b), -0.25, self.phi, self.tol, self.cg_tol, "action")
+        _, c, x = self._power(self._K(b), -self.p, self.phi, self.tol, self.cg_tol, "action")
         y = self.op.apply(x, {k: a[:, None] for k, a in b.items()})
         return _inner(_weights(-2 * c, x) * y, self.op.mass_vertex(x))
 

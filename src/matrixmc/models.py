@@ -688,6 +688,63 @@ class EguchiKawai(Model):
         return {}
 
 
+class AdjointEguchiKawai(EguchiKawai):
+    """Eguchi-Kawai model with Wilson fermions in the adjoint representation, D = 2, 3 or 4.
+
+        S = S_gauge(N, D, lam, twist) - flavors log |det M(kappa)|,  M from :class:`~matrixmc.fermions.WilsonFermion`.
+
+    ``flavors`` counts Dirac flavors; 1/2 is one Majorana flavor. The determinant is real; its sign, not included, is
+    positive for D = 4. ``fermions``, ``condition`` and ``single`` are as in :class:`SuperQM`.
+    """
+
+    def __init__(self, N, D, lam, kappa, flavors=1, twist=0, fermions="rational", condition=1e5, single=False):
+        from .fermions import PseudoFermion, WilsonFermion
+
+        if fermions not in ("rational", "exact"):
+            raise ValueError("fermions must be 'rational' or 'exact'")
+        super().__init__(N, D, lam, twist)
+        self.kappa, self.flavors = float(kappa), flavors
+        self.fermion = WilsonFermion(D, kappa, flavors)
+        self.pseudo = PseudoFermion(self.fermion, condition, single=single) if fermions == "rational" else None
+
+    separate_action = property(lambda self: self.pseudo is not None)
+    fast_steps = property(lambda self: 3 if self.pseudo else 0)
+
+    def refresh(self, state, backend):
+        if self.pseudo is None:
+            return False
+        self.pseudo.refresh(state["U"], state["U"], backend)
+        return True
+
+    def slow_force(self, state):
+        return {"U": self.pseudo.force(state["U"], state["U"])[0]}
+
+    def fast_force(self, state):
+        return EguchiKawai.action_and_force(self, state)[1]
+
+    def action(self, state):
+        if self.pseudo is None:
+            return self.action_and_force(state)[0]
+        return EguchiKawai.action_and_force(self, state)[0] + self.pseudo.action(state["U"], state["U"])
+
+    def action_and_force(self, state):
+        S, F = EguchiKawai.action_and_force(self, state)
+        if self.pseudo:
+            return None, {"U": F["U"] + self.slow_force(state)["U"]}
+        logdet, _, G, _ = self.fermion.log_det(state["U"])
+        return S - self.flavors * logdet, {"U": F["U"] - self.flavors * G}
+
+    def notes(self):
+        return SuperQM.notes(self)
+
+    def exact(self):
+        if self.N == self.D == 2:
+            from .exact import eguchi_kawai_su2_adjoint
+
+            return {"plaquette": eguchi_kawai_su2_adjoint(self.lam, self.kappa, self.flavors, int(self.twist[0, 1]) % 2)}
+        return {}
+
+
 class OneMatrix(Model):
     """One Hermitian matrix, S = N Tr V(M) with V(x) = sum_k coeffs[k] x^k (coeffs[0] is x^0)."""
 
