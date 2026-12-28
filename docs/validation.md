@@ -42,17 +42,26 @@ Done: free fermions on the lattice have no doublers; constant commuting matrices
 limit; C·M is antisymmetric for a charge conjugation matrix C; the zero-point energies of bosons and fermions cancel around the
 fuzzy-sphere vacua of the BMN model.
 
-BFSS with fermions against the lattice table of arXiv:1606.04951 (N = 16, 8 sites, T = 1.0, simple kinetic term, phase of the Pfaffian
-ignored in both; 8 chains of 365 trajectories, the first 30 discarded):
+BFSS with fermions against the lattice tables of arXiv:1606.04951 (N = 16, 8 sites, phase of the Pfaffian ignored in both; 8 chains, the
+first 30 trajectories discarded). The kinetic term is `forward2` at T = 0.5 and 0.7 and `simple` at T = 1.0:
 
-| | matrixmc | 1606.04951 |
-|---|---|---|
-| E/N² | 4.719(46) | 4.719(11) |
-| Polyakov loop | 0.91742(23) | 0.91705(7) |
-| R² = Tr X²/N | 3.5132(19) | 3.5139(10) |
-| F² | 18.238(16) | 18.245(6) |
+| T (trajectories per chain) | | matrixmc | 1606.04951 |
+|---|---|---|---|
+| 0.5 (85) | E/N² | 1.123(49) | 1.229(4) |
+| | Polyakov loop | 0.7879(12) | 0.78847(31) |
+| | R² = Tr X²/N | 3.1114(65) | 3.1104(26) |
+| | F² | 13.098(23) | 13.068(3) |
+| 0.7 (115) | E/N² | 1.984(52) | 1.959(5) |
+| | Polyakov loop | 0.86634(60) | 0.86564(13) |
+| | R² | 3.1912(28) | 3.1941(6) |
+| | F² | 14.368(22) | 14.377(3) |
+| 1.0 (365) | E/N² | 4.719(46) | 4.719(11) |
+| | Polyakov loop | 0.91742(23) | 0.91705(7) |
+| | R² | 3.5132(19) | 3.5139(10) |
+| | F² | 18.238(16) | 18.245(6) |
 
-R² includes 0.0029 that we added for the trace part of X, which the paper keeps and matrixmc removes.
+Eleven of the twelve values agree within two standard errors. The energy at T = 0.5 is 2.2 standard errors low; that run is short.
+R² includes 0.0033, 0.0024 and 0.0029 that we added for the trace part of X, which the paper keeps and matrixmc removes.
 
 Free limit of BMN (N = 2, μ = 10, T = 5): E/N² is 27.5(14) for 4 sites and 27.9(24) for 6, exact on the same lattices 26.84 and 25.43.
 The errors are 5 to 9%, so this is a rough check. At X = 0 the determinant agrees with the closed formula to 11 digits (a test).
