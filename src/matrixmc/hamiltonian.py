@@ -36,7 +36,8 @@ class _Fock:
         self.K, self.F, self.top = K, F, top
         size = math.comb(top + K, K) << F
         if size > 3_000_000:
-            raise ValueError(f"the basis would have {size} states; use a smaller cutoff")
+            best = max((c for c in range(top - 2) if math.comb(c + 2 + K, K) << F <= 3_000_000), default=0)
+            raise ValueError(f"the basis is too large; the largest possible cutoff for this model is {best}")
         states = np.zeros((1, K), dtype=np.int16)
         shells = [states]
         for _ in range(top):  # add one quantum at or after the last occupied mode, so that every state appears once
@@ -71,7 +72,7 @@ class _Fock:
         to = s[col].copy()
         to[:, k] -= 1
         row = self.order[np.searchsorted(self.keys, (to * self.weight).sum(1))]
-        return self._with_fermions(csr_matrix((np.sqrt(s[col, k]), (row, col)), shape=(self.count[n],) * 2))
+        return self._with_fermions(csr_matrix((np.sqrt(s[col, k].astype(float)), (row, col)), shape=(self.count[n],) * 2))
 
     def x(self, k, n, omega):
         """Position operator from cutoff n to cutoff n + 1."""
@@ -104,8 +105,35 @@ class States:
 
     def thermal_energy(self, T):
         """Canonical average of E over the computed states: only right while higher states do not matter."""
+        if not T > 0:
+            raise ValueError("the temperature T must be positive")
         w = np.exp(-(self.energy - self.energy[0]) / T)
         return float((w * self.energy).sum() / w.sum())
+
+
+def _lowest(A, k, rng):
+    """The k lowest eigenvalues with their multiplicities. One Lanczos run can miss copies of a degenerate eigenvalue, so the
+    vectors found are shifted up and the search is repeated until nothing new appears below the k-th value."""
+    from scipy.sparse.linalg import LinearOperator, eigsh
+
+    dim = A.shape[0]
+    if dim <= 400:
+        e, v = np.linalg.eigh(A.toarray())
+        return e[:k], v[:, :k]
+    run = lambda op, k: eigsh(op, k=k, which="SA", v0=rng.normal(size=dim), tol=1e-10, ncv=max(40, 4 * k))
+    e, v = run(A, k)
+    order = np.argsort(e)
+    e, v = e[order], v[:, order]
+    while True:
+        shift = 2 * (e[-1] - e[0]) + abs(e).max() + 1
+        up = LinearOperator(A.shape, matvec=lambda x: A @ x + shift * (v @ (v.conj().T @ x)), dtype=A.dtype)
+        new, w = run(up, min(k, 3))
+        below = new < e[k - 1] - 1e-8 * (1 + abs(e[k - 1]))
+        if not below.any():
+            return e[:k], v[:, :k]
+        v = np.linalg.qr(np.concatenate([v, w[:, below]], 1))[0]
+        e, u = np.linalg.eigh(v.conj().T @ (A @ v))
+        v = v @ u
 
 
 def lowest_states(N, D, mass2=0.0, myers=0.0, *, cutoff=10, levels=4, fermions=False, omega=None, seed=0) -> States:
@@ -119,11 +147,16 @@ def lowest_states(N, D, mass2=0.0, myers=0.0, *, cutoff=10, levels=4, fermions=F
     energy is subtracted, so that the lowest energy is zero.
     """
     from scipy.sparse import csr_matrix, diags
-    from scipy.sparse.linalg import eigsh
 
     m2 = np.broadcast_to(np.asarray(mass2, dtype=float), (D,)).copy()
-    if N < 2 or D < 1 or cutoff < 1:
-        raise ValueError("needs N >= 2, D >= 1 and cutoff >= 1")
+    if N < 2 or D < 1 or cutoff < 1 or levels < 1:
+        raise ValueError("needs N >= 2, D >= 1, cutoff >= 1 and levels >= 1")
+    if not np.isfinite(m2).all():
+        raise ValueError("mass2 must be finite")
+    if (m2 < 0).any() and D > 1:
+        raise ValueError("mass2 < 0 makes the energy unbounded below along commuting matrices")
+    if omega is not None and not omega > 0:
+        raise ValueError("omega must be positive")
     if myers and D < 3:
         raise ValueError("the Myers term needs D >= 3")
     if fermions and (D != 2 or np.ptp(m2) or not m2[0] > 0):
@@ -181,12 +214,11 @@ def lowest_states(N, D, mass2=0.0, myers=0.0, *, cutoff=10, levels=4, fermions=F
     H, G2 = csr_matrix(H), csr_matrix(G2)
     # non-singlets are pushed up by at least 4 * push; for singlets the extra term is exactly zero
     push = 3 * omega * max(1.0, levels / 4)
-    v0 = np.random.default_rng(seed).normal(size=dim)
-    e, v = eigsh(H + push * G2, k=levels, which="SA", v0=v0, tol=1e-9, ncv=min(dim - 1, max(40, 4 * levels)))
-    order = np.argsort(e)
-    v = v[:, order]
+    e, v = _lowest(csr_matrix(H + push * G2), levels, np.random.default_rng(seed))
     mean = lambda A: np.einsum("ik,ik->k", v.conj(), A @ v).real
     casimir = mean(G2)
     keep = casimir < 1e-6
+    if not keep.all():
+        raise ValueError(f"only {keep.sum()} of the {levels} levels are gauge invariant; raise the cutoff or ask for fewer levels")
     return States(mean(H)[keep], mean(sum(X2))[keep] / N**2, casimir[keep], cutoff, dim)
 

@@ -47,6 +47,7 @@ def multishift_cg(K, rhs, shifts, tol=1e-10, max_iter=20000, check_every=None, s
     ``rhs`` has shape ``(chains, ...)``; the result ``(chains, shifts, ...)``. ``tol`` bounds |residual| / |rhs|.
     Convergence is tested every ``check_every`` iterations (1 for NumPy, 10 for PyTorch, where each test waits for the GPU).
     A chain that has not converged after ``max_iter`` iterations raises an error, or with ``strict=False`` returns NaN.
+    A chain with NaN or infinity in the operator or in ``rhs`` returns NaN and does not affect the others.
     """
     gpu = hasattr(rhs, "detach")
     if gpu:
@@ -84,8 +85,10 @@ def multishift_cg(K, rhs, shifts, tol=1e-10, max_iter=20000, check_every=None, s
         be = xp.where(rr > 0, rr_new / xp.where(rr > 0, rr, xp.ones_like(rr)), xp.zeros_like(rr))
         if it % check_every == 0:
             # the residual of shift k is z_k times the residual of the first; large shifts finish first
-            res = to_numpy(xp.sqrt(rr_new / rr0)[:, None] * abs(Z1)).max(0)
-            if not np.isfinite(res[0]) or res[0] <= tol:
+            res = to_numpy(xp.sqrt(rr_new / rr0)[:, None] * abs(Z1))
+            bad = ~np.isfinite(res[:, 0]) | ~np.isfinite(to_numpy(rr0))
+            res = np.where(bad[:, None], 0, res).max(0)
+            if res[0] <= tol:
                 break
             live = min(live, int(np.nonzero(res > tol)[0].max()) + 1)
             Z, Z1 = Z[:, :live], Z1[:, :live]
@@ -95,6 +98,8 @@ def multishift_cg(K, rhs, shifts, tol=1e-10, max_iter=20000, check_every=None, s
     else:
         if strict:
             raise RuntimeError(f"conjugate gradient did not converge in {max_iter} iterations")
-        x = xp.where((xp.sqrt(rr_new / rr0) <= tol).reshape(C, 1, *one), x, x * float("nan"))
+        bad = ~(to_numpy(xp.sqrt(rr_new / rr0)) <= tol)
+    if bad.any():
+        x[xp.asarray(np.nonzero(bad)[0], **({"device": rhs.device} if gpu else {}))] = float("nan")
     back = np.argsort(order)
     return x[:, back.tolist()], it

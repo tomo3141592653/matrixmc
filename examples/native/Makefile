@@ -1,4 +1,8 @@
-SRC := $(shell python -c "import matrixmc.native as n; print(n.source())")
+ifeq ($(origin FC),default)
+FC = gfortran
+endif
+PYTHON = python
+SRC := $(shell $(PYTHON) -c "import matrixmc.native as n; print(n.source())")
 CFLAGS = -std=c99 -O3 -march=native -ffast-math -fno-finite-math-only -fopenmp -I$(SRC)
 
 all: bfss_c bfss_f

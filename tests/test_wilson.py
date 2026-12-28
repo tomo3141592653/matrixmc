@@ -65,3 +65,14 @@ def test_su2_plaquette(fermions, kappa, flavors, twist):
     assert abs(want - mm.EguchiKawai(2, 2, 3.0, twist).exact()["plaquette"]) > 0.03
     s = mm.sample(m, n=300, chains=48, warmup=60, seed=1)
     assert abs(s["plaquette"].pull(want)) < 4 and s["plaquette"].error < 0.01
+
+
+def test_phase_of_the_determinant():
+    """Real for D = 2 and 4, complex for D = 3, as the documentation says."""
+    from matrixmc.fermions import WilsonFermion
+
+    xp = mm._linalg.NumpyBackend(0)
+    for D, real in ((2, True), (3, False), (4, True)):
+        U = mm._linalg.random_unitary(xp, (5, D), 3)
+        sign = np.linalg.slogdet(WilsonFermion(D, 0.3).dense(U))[0]
+        assert (abs(sign.imag).max() < 1e-8) == real

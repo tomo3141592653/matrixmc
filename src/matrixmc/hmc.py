@@ -269,7 +269,7 @@ def sample(model: Model, n=1000, chains=8, warmup=None, seed=None, start=None, *
         from . import native
 
         if not native.supports(model) or integrator != "omelyan":
-            raise ValueError('backend="c" supports YangMills and GaugedQM (BFSS, BMN) without fermions or a potential, '
+            raise ValueError('backend="c" supports YangMills and GaugedQM (BFSS, BMN) without fermions or a potential and with the commutator term, '
                              'with integrator="omelyan"')
         native.library()
     if prev:
@@ -286,9 +286,14 @@ def sample(model: Model, n=1000, chains=8, warmup=None, seed=None, start=None, *
     else:
         state = initial_state(model, chains, xp, start)
     warmup = max(100, n // 4) if warmup is None else warmup
-    with _active(model, backend) as comm:
-        if comm:
-            state = {k: comm.local(v, 1).clone() for k, v in state.items()}
+    with _active(model, backend, device) as comm:
+        if comm:  # everything random or given by the user comes from the first process
+            xp.set_state(comm.agree(xp.get_state()))
+            whole = comm.agree({k: to_numpy(v) for k, v in state.items()})
+            chains = len(next(iter(whole.values())))
+            state = {k: comm.local(xp.asarray(v), 1).clone() for k, v in whole.items()}
+            step_size, warmup, n = comm.agree((step_size, warmup, n))
+            progress = progress and comm.rank == 0
         return _run(model, n, chains, warmup, state, xp, length, step_size or 0.1, target, integrator, keep_every, backend, progress)
 
 
@@ -310,6 +315,8 @@ def _run(model, n, chains, warmup, state, xp, length, eps, target, integrator, k
         P = random_momenta(model, chains, xp)
         tau = length * (0.8 + 0.4 * float(xp.uniform((1,))[0]))
         steps = _steps(tau, eps)
+        if _linalg.COMM is not None:  # different processors may round differently
+            tau, steps = _linalg.COMM.agree((tau, steps))
         H0 = S + kinetic_energy(P)
         with np.errstate(over="ignore", invalid="ignore"):
             if backend == "c":
@@ -322,6 +329,8 @@ def _run(model, n, chains, warmup, state, xp, length, eps, target, integrator, k
         dH = where(dH == dH, dH, xp.asarray(np.inf))  # an overflowed trajectory is rejected
         prob = exp(-dH.clip(-50, 700))
         ok = xp.uniform((chains,)) < prob
+        if _linalg.COMM is not None:
+            ok = xp.asarray(_linalg.COMM.agree(to_numpy(ok)))
 
         def pick(a, b):
             return where(ok.reshape((chains,) + (1,) * (a.ndim - 1)), a, b)

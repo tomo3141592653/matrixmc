@@ -50,3 +50,25 @@ def test_supersymmetric_ground_state_has_zero_energy():
     a, b = (mm.lowest_states(2, 2, mass2=1.0, cutoff=c, fermions=True, levels=4) for c in (5, 8))
     assert 0 <= b.energy[0] < a.energy[0] and b.energy[0] < 1e-3
     assert b.energy[1] > 1
+
+
+@pytest.mark.parametrize("kw", [dict(cutoff=4, levels=6), dict(mass2=1.0, cutoff=4, levels=4), dict(mass2=1.5, myers=1.2, cutoff=4, levels=5)])
+def test_degenerate_levels_are_complete(kw):
+    """Against dense diagonalisation of the same matrix: a single Lanczos run misses members of the spin-2 multiplet."""
+    from matrixmc import hamiltonian
+
+    seen, solve = {}, hamiltonian._lowest
+    try:
+        hamiltonian._lowest = lambda A, k, rng: seen.update(e=np.linalg.eigvalsh(A.toarray())[:k]) or solve(A, k, rng)
+        s = mm.lowest_states(2, 3, **kw)
+    finally:
+        hamiltonian._lowest = solve
+    assert np.allclose(s.energy, seen["e"], atol=1e-9) and s.casimir.max() < 1e-12
+
+
+def test_bad_input():
+    for kw in (dict(mass2=-1.0), dict(omega=-1.0), dict(cutoff=60), dict(mass2=np.nan)):
+        with pytest.raises(ValueError):
+            mm.lowest_states(2, 2, **kw)
+    with pytest.raises(ValueError, match="gauge invariant"):
+        mm.lowest_states(2, 1, mass2=1.0, cutoff=3)

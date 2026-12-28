@@ -245,32 +245,55 @@ def polarized_ikkt(N, omega):
 
 
 def gross_witten_complex(N, b1, b2):
-    """U(N) integral with S = -(N/2)(b1 Tr U + b2 Tr U^-1): <tr U>, <tr U^-1>, tr = Tr/N. Any complex b1, b2 != 0."""
-    from scipy.special import iv
+    """U(N) integral with S = -(N/2)(b1 Tr U + b2 Tr U^-1): <tr U>, <tr U^-1>, tr = Tr/N.
+
+    Raises ValueError where rounding errors spoil the result (complex b1 b2 with large N or large |b1 b2|).
+    """
+    from scipy.special import ive
+
+    b1, b2 = complex(b1), complex(b2)
+    if b1 * b2 == 0:
+        return {"trU": b2 / 2, "trUinv": b1 / 2}
+    root = np.sqrt(b1 * b2)  # Z depends on b1 b2 only
+    if abs(root.imag) < 1e-15 * abs(root):
+        value = gross_witten(N, 2 / abs(root.real))
+        return {"trU": complex(value * abs(root.real) / b1), "trUinv": complex(value * abs(root.real) / b2)}
 
     j = np.arange(N)
     k = j[:, None] - j
 
     def ratio(shift):  # <Tr U> from the Toeplitz determinant det I_{j-k}(z), z = N sqrt(b1 b2)
         z = N * np.sqrt(complex(b1 * b2))
-        T = iv(k, z)
-        dT = (iv(k - 1, z) + iv(k + 1, z)) / 2
+        T = ive(k, z)
+        dT = (ive(k - 1, z) + ive(k + 1, z)) / 2
+        if not np.isfinite(T).all() or np.linalg.cond(T) > 1e8:
+            raise ValueError("the determinants of Bessel functions lose too many digits for these parameters")
         return np.trace(np.linalg.solve(T, dT)) * shift
 
-    root = np.sqrt(complex(b1 * b2))
-    # d log Z / d b1 = (N/2) <Tr U>, and Z depends on b1 b2 only
+    # d log Z / d b1 = (N/2) <Tr U>
     return {"trU": complex(ratio(root / b1) / N), "trUinv": complex(ratio(root / b2) / N)}
 
 
-def yang_mills_su2_complex(D, c0, c1, m0, m1, points=70):
+def yang_mills_su2_complex(D, c0, c1, m0, m1, points=60):
     """SU(2) Yang-Mills integral with one special matrix: <tr X_1^2> and sum_{a>1} <tr X_a^2>, tr = Tr/N, D >= 4.
 
     S = 2 Tr(-1/4 sum c_ab [Xa,Xb]^2 + 1/2 m_a Xa^2) with c = c0 for pairs with X_1 and c1 for the others, masses m0 and m1.
-    Done as an integral over the eigenvalues of the 3 x 3 matrix sum_{a>1} x_a x_a^T, on a rotated contour.
+    Done as an integral over the eigenvalues of the 3 x 3 matrix sum_{a>1} x_a x_a^T, on a rotated contour, with two numbers
+    of points. Raises ValueError if they differ by more than 1e-4: weights that oscillate strongly need another method.
     """
-    d = D - 1
-    if d < 3:
+    if D < 4:
         raise ValueError("needs D >= 4")
+    c0, c1, m0, m1 = map(complex, (c0, c1, m0, m1))
+    if not (m0 and m1 and c1):
+        raise ValueError("needs m0, m1 and c1 different from zero")
+    a, b = (_su2_complex(D, c0, c1, m0, m1, p) for p in (points, points * 4 // 3))
+    if not np.isfinite(b).all() or abs(np.subtract(a, b)).max() > 1e-4 * max(abs(b[0]), abs(b[1])):
+        raise ValueError("the numerical integral has not converged for these couplings")
+    return b
+
+
+def _su2_complex(D, c0, c1, m0, m1, points):
+    d = D - 1
     # rays x e^{i t} on which the quadratic and the quartic part both decay and the Gaussian integral over X_1 has no zero
     best = None
     for t in np.linspace(-np.pi / 2, np.pi / 2, 721):
@@ -291,7 +314,8 @@ def yang_mills_su2_complex(D, c0, c1, m0, m1, points=70):
     x, w = np.polynomial.legendre.leggauss(points)
     x, w = (x + 1) / 2, w / 2
     top = (40 / m) ** 0.5
-    u, wu = top * x, top * w * 2 * top * x  # s = u^2
+    # s = u^2, u = top x^2: many points at small u, where the quartic term cuts the integral off if the masses are small
+    u, wu = top * x**2, top * 2 * x * w * 2 * top * x**2
     s1, s2, s3 = np.meshgrid(u**2, u**2, u**2, indexing="ij")
     W = wu[:, None, None] * wu[:, None] * wu
     l3, l2, l1 = s3, s3 + s2, s3 + s2 + s1
@@ -307,7 +331,17 @@ def yang_mills_su2_complex(D, c0, c1, m0, m1, points=70):
 
 
 def eguchi_kawai_su2_adjoint(lam, kappa, flavors=1, twist=0, points=24):
-    """Average plaquette of :class:`~matrixmc.AdjointEguchiKawai` for N = 2 and D = 2, by numerical integration."""
+    """Average plaquette of :class:`~matrixmc.AdjointEguchiKawai` for N = 2 and D = 2, by numerical integration.
+
+    Raises ValueError if ``points`` is not enough, as for small lam.
+    """
+    a, b = (_adjoint(lam, kappa, flavors, twist, p) for p in (points, points * 4 // 3))
+    if not abs(a - b) < 1e-5:
+        raise ValueError("the numerical integral has not converged; use more points")
+    return b
+
+
+def _adjoint(lam, kappa, flavors, twist, points):
     from .fermions import WilsonFermion
 
     x, w = np.polynomial.legendre.leggauss(points)

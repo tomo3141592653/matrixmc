@@ -65,3 +65,35 @@ def test_c_and_fortran_programs(example, compiler, tmp_path):
     for line in out[1:]:
         name, value, _, error = line.split()
         assert abs(float(value) - s[name].value) < 4.5 * np.hypot(float(error), s[name].error)
+
+
+def test_library_cache(tmp_path, monkeypatch):
+    """A damaged file is replaced, a relative directory works, and denormal numbers survive loading the library."""
+    import subprocess
+    import sys
+
+    script = """
+import os, pathlib, numpy as np, matrixmc.native as n
+x = np.array([1e-310])
+n.library()
+assert (x * 0.5)[0] > 0
+f, = pathlib.Path("cache").glob("*.so")
+f.unlink(); f.write_bytes(b"")
+n.library.cache_clear()
+n.library()
+assert [p.name for p in pathlib.Path("cache").iterdir()] == [f.name]
+"""
+    import os
+    import pathlib
+
+    env = {**os.environ, "MATRIXMC_CACHE": "cache", "PYTHONPATH": str(pathlib.Path(mm.__file__).parents[1])}
+    subprocess.run([sys.executable, "-c", script], cwd=tmp_path, env=env, check=True)
+
+
+def test_no_steps():
+    m = mm.GaugedQM(2, D=2, T=1.0, sites=4, mass2=1.0)
+    xp = mm._linalg.NumpyBackend(0)
+    state = mm.hmc.initial_state(m, 2, xp, "hot")
+    P = mm.hmc.random_momenta(m, 2, xp)
+    new, Q, S, F = mm.native.integrate(m, state, P, 0.1, 0)
+    assert all(np.array_equal(P[k], Q[k]) for k in P) and np.allclose(S, m.action_and_force(state)[0])

@@ -24,6 +24,8 @@ keep("boson", s)
 out["configs"] = s.configs["X"]
 keep("again", mm.sample(m, n=4, start=s))
 keep("susy", mm.sample(mm.BMN(2, 2.0, T=1.0, sites=4, fermions="rational"), n=4, step_size=0.2, **kw))
+s = mm.sample(m, n=30, start=s.state, backend="torch", warmup=0, step_size=0.8 * s.step_size)  # without a seed the processes must still agree
+assert s.acceptance > 0.5 and abs(s.exp_dH.value - 1) < 0.5, (s.acceptance, s.exp_dH)
 if rank == 0:
     np.savez(sys.argv[1], **out)
 """

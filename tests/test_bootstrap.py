@@ -34,3 +34,22 @@ def test_two_matrices():
     assert word_bounds(action, "AB", 3) == (0, 0)
     with pytest.raises(ValueError):
         word_bounds({"AA|AA": 1.0}, "AA")
+
+
+def test_weak_coupling_and_rescaling():
+    for m2, g in ((1, 0.001), (100, 1), (1, 0.01)):
+        a2 = (-m2 + (m2 * m2 + 48 * g) ** 0.5) / (24 * g)
+        lower, upper = quartic_bounds(m2, g)
+        assert lower - 1e-9 <= a2 * (4 - m2 * a2) / 3 <= upper + 1e-9 and upper - lower < 0.01 / m2
+
+
+def test_word_symmetries():
+    pytest.importorskip("cvxpy")
+    base = {k + k: 0.5 for k in "ABC"} | {k * 4: 0.25 for k in "ABC"}
+    a, b = (word_bounds(base | x, "AA", 3) for x in ({"ABC": 0.1}, {"ABC": 0.05, "ACB": 0.05}))
+    assert a == pytest.approx(b, abs=1e-5) and a[0] < a[1]
+    action = {"AA": 0.5, "BB": 0.5, "AAAA": 0.25, "BBBB": 0.25, "AABB": 1.0, "ABAB": -1.0}
+    big = word_bounds({w: c / 1000 ** (len(w) / 2) for w, c in action.items()}, "AA", 4)
+    assert [x / 1000 for x in big] == pytest.approx(word_bounds(action, "AA", 4), abs=1e-5)
+    with pytest.raises(ValueError, match="sense"):
+        word_bounds(action, "AA", 3, sense="min")

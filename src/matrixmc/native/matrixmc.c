@@ -285,6 +285,7 @@ static double integrate(const mmc_model *m, double *X, double *U, double *PX, do
 {
     const double lam = 0.1931833275037836;
     double S = NAN;
+    if (steps <= 0) return action_force(m, X, U, FX, FU, w, NULL);
     for (int s = 0; s < steps; s++) {
         kick(m, PX, PU, FX, FU, (s ? 2 : 1) * lam * eps);
         drift(m, X, U, PX, PU, eps / 2, w);

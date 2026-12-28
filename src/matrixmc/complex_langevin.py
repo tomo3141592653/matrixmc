@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ._linalg import NumpyBackend, dag, eye_like, norm2, random_hermitian, trace, traceless
-from .models import Hermitian, Unitary
+from .models import Hermitian, Unitary, YangMills
 from .stats import Estimate, estimate
 
 
@@ -57,6 +57,11 @@ class ComplexYangMills(ComplexModel):
             raise ValueError("the Myers (cubic) term needs D >= 3")
         self.N, self.D, self.coupling, self.myers = N, D, c, complex(myers)
         self.mass2 = np.broadcast_to(np.asarray(mass2, dtype=complex), (D,)).copy()
+        off = c[~np.eye(D, dtype=bool)]
+        if (self.mass2.real < -1e-12 * abs(self.mass2)).any() or (off.real < -1e-12 * abs(off)).any():
+            raise ValueError("mass2 and coupling need a real part >= 0, otherwise the integral diverges")
+        if not (fermions or self.mass2.any() or myers) and off.all() and YangMills(N, D).tail <= 2:
+            raise ValueError(f"<Tr X^2> is infinite for N={N}, D={D} without masses, which complex Langevin cannot show")
         self.fermion = None
         if fermions:
             from .fermions import PointFermion
@@ -124,7 +129,8 @@ class LorentzianYangMills(ComplexYangMills):
         S = N Tr( 1/2 [A0,Ai]^2 - 1/4 [Ai,Aj]^2 + gamma/2 ( e^{i eps} A0^2 - e^{-i eps} Ai^2 ) )
 
     ``gamma`` > 0 is a Lorentz-invariant mass and 0 < ``eps`` < pi a rotation that makes the integral converge; the model is the
-    limit eps -> 0, then gamma -> 0. D = 10 is the bosonic part of the Lorentzian IKKT (type IIB) model.
+    limit eps -> 0, then gamma -> 0. D = 10 is the bosonic part of the Lorentzian IKKT (type IIB) model. ``exact()`` knows
+    <tr X^2> for N = 2 where the weight does not oscillate too strongly, for example gamma = 4, eps = 0.8.
     """
 
     def __init__(self, N, D=10, gamma=1.0, eps=0.1):
@@ -142,7 +148,10 @@ class LorentzianYangMills(ComplexYangMills):
         if self.N == 2 and self.D >= 4:
             from .exact import yang_mills_su2_complex
 
-            t, x = yang_mills_su2_complex(self.D, 1j, -1j, self.mass2[0], self.mass2[1])
+            try:
+                t, x = yang_mills_su2_complex(self.D, 1j, -1j, self.mass2[0], self.mass2[1])
+            except ValueError:  # not converged: no comparison
+                return out
             out |= {"trX2": t + x, "trX2_1": t} | {f"trX2_{i}": x / (self.D - 1) for i in range(2, self.D + 1)}
         return out
 
@@ -192,7 +201,10 @@ class ComplexGrossWitten(ComplexModel):
     def exact(self):
         from .exact import gross_witten_complex
 
-        return gross_witten_complex(self.N, self.b1, self.b2)
+        try:
+            return gross_witten_complex(self.N, self.b1, self.b2)
+        except ValueError:  # rounding errors: no comparison
+            return {}
 
 
 def _expi(h):
@@ -270,6 +282,10 @@ class LangevinSamples:
             out.append(f"large drifts fall off like a power, u^-{p:.1f}: the result cannot be trusted")
         elif s < 1:
             out.append("the tail of the drift does not decide between a power and an exponential; a longer run may")
+        if "virial" in self.data:
+            e = self["virial"]
+            if any(q.error > 0 and abs(q.pull(v)) > 5 for q, v in ((e.real, 1.0), (e.imag, 0.0))):
+                out.append(f"the virial theorem is violated, {e} instead of 1: the result cannot be trusted")
         half = len(self.norm) // 2
         a, b = self.norm[:half].mean(), self.norm[half:].mean()
         if b > 1.5 * a + 1e-6:
@@ -370,8 +386,11 @@ def langevin(model: ComplexModel, time=100.0, chains=8, warmup=None, *, step=0.0
 
     data, drifts, norms, steps = {}, [], [], 0
     for r in range(-int(round(warmup / interval)), records):
-        left, largest = np.full(chains, float(interval)), np.zeros(chains)
+        left, largest, tries = np.full(chains, float(interval)), np.zeros(chains), 0
         while (left > 1e-12).any():
+            tries += 1
+            if tries > 1000 * max(1, interval / step):
+                raise RuntimeError("the drift stays so large that the steps have become tiny; the process probably diverges")
             F = drift(state)
             u = np.max([f.scale / N * norm2(F[k]).reshape(chains, -1).max(1) ** 0.5 for k, f in model.fields.items()], axis=0)
             if not np.isfinite(u).all():

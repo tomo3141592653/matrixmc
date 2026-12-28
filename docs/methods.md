@@ -25,8 +25,8 @@ print(s)
 | `ComplexGrossWitten(N, b1, b2)` | one unitary matrix with a complex potential |
 
 **The method can converge to a wrong answer.** Do not use a result when `print(s)` shows a line with `!`. The program tests whether large drifts are
-rarer than any power of their size, the criterion of Nagata, Nishimura and Shimasaki (arXiv:1606.07627), and whether the matrices keep moving
-away from Hermitian or unitary ones. In our tests on solvable models, wrong results came with a warning. That is no guarantee for other models. The step size gives an error of second order: compare two values
+rarer than any power of their size, the criterion of Nagata, Nishimura and Shimasaki (arXiv:1606.07627), whether the virial theorem holds, and whether the
+matrices keep moving away from Hermitian or unitary ones. In our tests on solvable models, wrong results came with a warning. That is no guarantee for other models. The step size gives an error of second order: compare two values
 of `step`.
 
 For a model of your own, subclass `mm.ComplexModel` and give `drift(state)`. It must be holomorphic: use the inverse of U, never U⁺ or a
@@ -47,7 +47,7 @@ b.thermal_energy(T=0.3)     # to compare with GaugedQM at low temperature: energ
 ```
 
 Without fermions the energies are upper bounds that fall as `cutoff` grows, so the difference between two cutoffs shows the
-accuracy. The basis grows quickly: N = 2 with D = 2 or 3 is comfortable, N = 3 with D = 2 is possible, and BFSS with nine matrices is out of reach.
+accuracy. The basis grows quickly: N = 2 with D = 2 or 3 is comfortable, N = 3 with D = 2 works up to `cutoff` = 7, and BFSS with nine matrices is out of reach.
 
 `fermions=True` with D = 2 is the minimal BMN model with two supercharges, whose ground state has zero energy:
 
@@ -57,7 +57,7 @@ susy = mm.lowest_states(2, 2, mass2=1.0, cutoff=6, fermions=True)
 
 ## Bootstrap bounds
 
-Loop equations and the positivity of ⟨tr O⁺O⟩ give rigorous lower and upper bounds at N = ∞, up to the accuracy of the numerics.
+Loop equations and the positivity of ⟨tr O⁺O⟩ give lower and upper bounds at N = ∞. They are rigorous up to the accuracy of the numerics.
 
 ```python
 mm.quartic_bounds(m2=1.0, g=1.0)        # tr M^2 for S = N Tr( M^2/2 + M^4 ); exact 0.3125
@@ -83,8 +83,9 @@ Both assume the symmetric phase: averages that are odd under a symmetry of the a
 s = mm.sample(mm.BFSS(8, T=1.0, sites=8), n=1000, backend="c")
 ```
 
-The chains are those of `backend="numpy"` up to rounding. The source is compiled on first use, so a C compiler must be installed.
-`OMP_NUM_THREADS` sets the number of threads. Models with fermions or with a `potential` are not supported.
+The chains are those of `backend="numpy"` until rounding errors, which grow along the chain, become visible. The source is compiled on first use, so a C compiler must be installed.
+`OMP_NUM_THREADS` sets the number of threads. Models with fermions, with a `potential` or with `commutator=False` are not supported.
+The compiled file is kept in `~/.cache/matrixmc`; if you set `MATRIXMC_CACHE`, choose a directory that only you can write to.
 
 Time per force evaluation compared with NumPy (BFSS, 8 sites, 8 chains, Ryzen 5 3600 that was also doing other work):
 
@@ -97,7 +98,7 @@ Time per force evaluation compared with NumPy (BFSS, 8 sites, 8 chains, Ryzen 5 
 | 16 | 1.5 | 4 |
 
 The same source works without Python. `matrixmc.h` declares the action, the forces, the integrator and a small hybrid Monte Carlo
-program, and `matrixmc.f90` is a Fortran module for it. `python -c "import matrixmc.native as n; print(n.source())"` prints where they are.
+program, and `matrixmc.f90` is a Fortran module for it. Fortran sees the transposed matrices; the comment at the top of the module says what this means. `python -c "import matrixmc.native as n; print(n.source())"` prints where they are.
 `examples/native` has a complete BFSS program in each language and a Makefile.
 
 ## Several GPUs or computers
@@ -119,5 +120,5 @@ torchrun --nproc-per-node 4 run.py
 ```
 
 The number of sites must be a multiple of the number of processes. It works for `GaugedQM` and, with `fermions="rational"`, for supersymmetric
-quantum mechanics. Two CPU processes reproduce the chains of one process in the tests. **It has not been run on several GPUs yet**, and we have
+quantum mechanics. Two CPU processes reproduce the chains of one process in the tests. All processes use the `seed` and `start` of the first. **It has not been run on several GPUs yet**, and we have
 no timings. For many independent chains, start separate runs with different seeds instead.

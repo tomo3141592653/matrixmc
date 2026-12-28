@@ -84,9 +84,11 @@ def expi(h):
         import torch
 
         # Taylor series with scaling and squaring; batched eigh is very slow on GPUs for small matrices
-        size = float(norm2(h).max()) ** 0.5
-        if not math.isfinite(size):
-            return torch.full_like(h, float("nan"))
+        n = norm2(h)
+        size = float(n.max()) ** 0.5
+        if not math.isfinite(size):  # an overflowed trajectory: give NaN, which is rejected, and go on with the others
+            bad = ~torch.isfinite(n)[..., None, None]
+            return torch.where(bad, float("nan"), expi(torch.where(bad, 0, h)))
         squarings = max(0, math.ceil(math.log2(size))) if size > 1 else 0
         x, size = 1j * h / 2**squarings, size / 2**squarings
         order, term = 1, size

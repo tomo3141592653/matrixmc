@@ -50,7 +50,8 @@ is S = N Tr( A²/2 + B²/2 − h ABAB + h A²B² ). `"AA|BB"` stands for a produ
 **`EguchiKawai(N, D, lam, twist)`** and **`GrossWitten(N, lam)`** are integrals over unitary matrices.
 
 **`AdjointEguchiKawai(N, D, lam, kappa, flavors)`** adds Wilson fermions in the adjoint representation for D = 2, 3, 4. `flavors` counts
-Dirac flavors, and 1/2 is one Majorana flavor. The weight contains |det M|. The determinant is real and, for D = 4, positive; for D = 2 and 3 its sign is left out.
+Dirac flavors, and 1/2 is one Majorana flavor. The weight contains |det M|.
+For D = 4 the determinant is positive and nothing is lost. For D = 2 it is real and its sign is left out; for D = 3 it is complex and its phase is left out.
 
 ```python
 adj = mm.AdjointEguchiKawai(3, D=4, lam=2.0, kappa=0.1)

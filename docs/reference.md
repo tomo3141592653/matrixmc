@@ -43,8 +43,8 @@ Eguchi-Kawai model with Wilson fermions in the adjoint representation, D = 2, 3 
 
     S = S_gauge(N, D, lam, twist) - flavors log |det M(kappa)|,  M from `WilsonFermion`.
 
-`flavors` counts Dirac flavors; 1/2 is one Majorana flavor. The determinant is real; its sign, not included, is
-positive for D = 4. `fermions`, `condition` and `single` are as in `SuperQM`.
+`flavors` counts Dirac flavors; 1/2 is one Majorana flavor. For D = 2 and 4 the determinant is real, and
+positive for D = 4; its sign is not included. For D = 3 it is complex and the phase is left out. `fermions`, `condition` and `single` are as in `SuperQM`.
 ```
 
 ### `CustomModel(N, fields, action, observables=None)`
@@ -242,7 +242,8 @@ Yang-Mills matrix model with one timelike matrix, weight exp(iS). The first matr
     S = N Tr( 1/2 [A0,Ai]^2 - 1/4 [Ai,Aj]^2 + gamma/2 ( e^{i eps} A0^2 - e^{-i eps} Ai^2 ) )
 
 `gamma` > 0 is a Lorentz-invariant mass and 0 < `eps` < pi a rotation that makes the integral converge; the model is the
-limit eps -> 0, then gamma -> 0. D = 10 is the bosonic part of the Lorentzian IKKT (type IIB) model.
+limit eps -> 0, then gamma -> 0. D = 10 is the bosonic part of the Lorentzian IKKT (type IIB) model. `exact()` knows
+<tr X^2> for N = 2 where the weight does not oscillate too strongly, for example gamma = 4, eps = 0.8.
 ```
 
 ### `ComplexPolarizedIKKT(N, omega)`
@@ -286,6 +287,7 @@ Result of `lowest_states`, lowest energy first.
 (lower, upper) bound on tr M^2 for S = N Tr( m2/2 M^2 + g M^4 ), g > 0, in the symmetric phase at N = infinity.
 
 `size` is the size of the matrix of moments tr M^(i+j) that must be positive. All moments follow from tr M^2.
+When rounding errors set in at a smaller size, at weak coupling, the bounds from the last size that works are returned.
 ```
 
 ### `word_bounds(action, observable, length=3, sense=both, solver=CLARABEL, **options)`
@@ -388,8 +390,10 @@ Ordered product of the links around the time circle, shape `(chains, N, N)`.
 ```text
 Let `sample` share the time lattice among the processes started by torchrun. Returns the rank.
 
+`seed` and `start` of the first process are used by all.
+
 It applies to `GaugedQM` and to `SuperQM` with `fermions="rational"`, with
-`backend="torch"`. `backend` is the communication library: "nccl" (default with GPUs) or "gloo".
+`backend="torch"`. `backend` is passed to torch.distributed; by default nccl is used for `device="cuda"` and gloo for the CPU.
 ```
 
 ### `fuzzy_spheres(model, sizes, chains=1)`
@@ -479,20 +483,25 @@ of the Pfaffian.
 ### `exact.gross_witten_complex(N, b1, b2)`
 
 ```text
-U(N) integral with S = -(N/2)(b1 Tr U + b2 Tr U^-1): <tr U>, <tr U^-1>, tr = Tr/N. Any complex b1, b2 != 0.
+U(N) integral with S = -(N/2)(b1 Tr U + b2 Tr U^-1): <tr U>, <tr U^-1>, tr = Tr/N.
+
+Raises ValueError where rounding errors spoil the result (complex b1 b2 with large N or large |b1 b2|).
 ```
 
-### `exact.yang_mills_su2_complex(D, c0, c1, m0, m1, points=70)`
+### `exact.yang_mills_su2_complex(D, c0, c1, m0, m1, points=60)`
 
 ```text
 SU(2) Yang-Mills integral with one special matrix: <tr X_1^2> and sum_{a>1} <tr X_a^2>, tr = Tr/N, D >= 4.
 
 S = 2 Tr(-1/4 sum c_ab [Xa,Xb]^2 + 1/2 m_a Xa^2) with c = c0 for pairs with X_1 and c1 for the others, masses m0 and m1.
-Done as an integral over the eigenvalues of the 3 x 3 matrix sum_{a>1} x_a x_a^T, on a rotated contour.
+Done as an integral over the eigenvalues of the 3 x 3 matrix sum_{a>1} x_a x_a^T, on a rotated contour, with two numbers
+of points. Raises ValueError if they differ by more than 1e-4: weights that oscillate strongly need another method.
 ```
 
 ### `exact.eguchi_kawai_su2_adjoint(lam, kappa, flavors=1, twist=0, points=24)`
 
 ```text
 Average plaquette of `AdjointEguchiKawai` for N = 2 and D = 2, by numerical integration.
+
+Raises ValueError if `points` is not enough, as for small lam.
 ```

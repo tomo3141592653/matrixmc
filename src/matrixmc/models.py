@@ -701,8 +701,8 @@ class AdjointEguchiKawai(EguchiKawai):
 
         S = S_gauge(N, D, lam, twist) - flavors log |det M(kappa)|,  M from :class:`~matrixmc.fermions.WilsonFermion`.
 
-    ``flavors`` counts Dirac flavors; 1/2 is one Majorana flavor. The determinant is real; its sign, not included, is
-    positive for D = 4. ``fermions``, ``condition`` and ``single`` are as in :class:`SuperQM`.
+    ``flavors`` counts Dirac flavors; 1/2 is one Majorana flavor. For D = 2 and 4 the determinant is real, and
+    positive for D = 4; its sign is not included. For D = 3 it is complex and the phase is left out. ``fermions``, ``condition`` and ``single`` are as in :class:`SuperQM`.
     """
 
     def __init__(self, N, D, lam, kappa, flavors=1, twist=0, fermions="rational", condition=1e5, single=False):

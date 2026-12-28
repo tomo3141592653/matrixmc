@@ -1,8 +1,9 @@
 ! Fortran interface to matrixmc.c. Compile matrixmc.c with a C compiler and link it with this module.
 !
 ! X(N, N, D, sites) and U(N, N, sites) are complex(c_double_complex). The C code stores matrices row by row, so
-! X(j, i, a, t) here is element (i, j) of the matrix. For all traces and the action this makes no difference if the
-! convention is the same for all matrices, except that the cubic term changes its sign.
+! X(j, i, a, t) here is element (i, j) of the matrix. Read as ordinary Fortran matrices, X and U are the transposed ones: U then
+! transports in the opposite direction (it takes the place of its adjoint) and the cubic term has the opposite sign. Thermal
+! averages do not change, but transpose configurations before you compare the action of a single one with another program.
 module matrixmc
   use, intrinsic :: iso_c_binding
   implicit none

@@ -125,3 +125,21 @@ def test_continuation():
     b = mm.langevin(m, 2, 2, warmup=0, seed=1)
     c = mm.langevin(m, 2, start=b)
     assert np.allclose(a.data["trU"][20:], c.data["trU"])
+
+
+def test_exact_values_are_right_or_refused():
+    for N, lam in ((16, 0.5), (32, 3.0), (20, 0.05)):
+        assert exact.gross_witten_complex(N, 2 / lam, 2 / lam)["trU"] == pytest.approx(exact.gross_witten(N, lam))
+    assert exact.gross_witten_complex(3, 0, 0.7) == {"trU": 0.35, "trUinv": 0}
+    assert exact.gross_witten_complex(3, 1e-7, 0.7)["trU"] == pytest.approx(0.35, abs=1e-6)
+    with pytest.raises(ValueError):
+        exact.gross_witten_complex(40, 4 + 1j, 4)
+    with pytest.raises(ValueError):
+        exact.yang_mills_su2_complex(7, 1, 1, 0.001, 0.001)
+    assert "trX2" not in mm.LorentzianYangMills(2).exact()
+
+
+def test_divergent_integrals_are_refused():
+    for kw in (dict(N=2, D=4, mass2=-1), dict(N=2, D=5), dict(N=3, D=4, coupling=-1, mass2=1)):
+        with pytest.raises(ValueError):
+            ComplexYangMills(**kw)

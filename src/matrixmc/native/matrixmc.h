@@ -9,7 +9,7 @@
  *
  * Matrices are stored row by row as (real, imaginary) pairs of doubles. X has the shape [sites][D][N][N] and U [sites][N][N].
  * A Fortran array complex(c_double_complex) :: X(N, N, D, sites) has the same layout with the two matrix indices
- * exchanged, that is, it holds the transposed matrices.
+ * exchanged, that is, it holds the transposed matrices. See matrixmc.f90 for what this means for U and the cubic term.
  */
 #ifndef MATRIXMC_H
 #define MATRIXMC_H

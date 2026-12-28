@@ -6,6 +6,7 @@ The method of P. D. Anderson and M. Kruczenski (arXiv:1612.08140), H. W. Lin (ar
 from __future__ import annotations
 
 import itertools
+import warnings
 
 import numpy as np
 
@@ -14,9 +15,10 @@ def quartic_bounds(m2, g, size=8, tol=1e-10):
     """(lower, upper) bound on tr M^2 for S = N Tr( m2/2 M^2 + g M^4 ), g > 0, in the symmetric phase at N = infinity.
 
     ``size`` is the size of the matrix of moments tr M^(i+j) that must be positive. All moments follow from tr M^2.
+    When rounding errors set in at a smaller size, at weak coupling, the bounds from the last size that works are returned.
     """
-    if not g > 0:
-        raise ValueError("needs g > 0")
+    if not g > 0 or size < 1:
+        raise ValueError("needs g > 0 and size >= 1")
 
     def smallest(x):
         # scaled moments q_k = tr M^2k / s^k keep the matrix well conditioned
@@ -32,14 +34,15 @@ def quartic_bounds(m2, g, size=8, tol=1e-10):
             out = min(out, np.linalg.eigvalsh(H / np.sqrt(d * d[:, None]))[0])
         return out
 
-    # a region allowed by small matrices is found by a scan, then followed as the size grows
-    full, lo, hi = size, 0.0, None
-    top = 2 * (1 / (4 * g)) ** 0.5 + (max(-m2, 0) / (4 * g)) * 2 + 1e-12
-    grid = np.linspace(top / 4000, top, 4000)
+    # tr M^4 >= (tr M^2)^2 in m2 tr M^2 + 4 g tr M^4 = 1 bounds the region; it is scanned and then followed as the size grows
+    full, found = size, None
+    root = (m2 * m2 + 16 * g) ** 0.5
+    top = 2 / (m2 + root) if m2 > 0 else (root - m2) / (8 * g)
+    grid = top * np.linspace(1 / 4000, 1, 4000)
     for size in range(1, full + 1):
         ok = np.array([smallest(x) >= -tol for x in grid])
         if not ok.any():
-            raise RuntimeError(f"rounding errors: no allowed value left at size {size}; use a smaller size")
+            break
         a, b = np.nonzero(ok)[0][[0, -1]]
         step = grid[1] - grid[0]
         edges = []
@@ -49,10 +52,12 @@ def quartic_bounds(m2, g, size=8, tol=1e-10):
                 mid = (inside + outside) / 2
                 inside, outside = (mid, outside) if mid > 0 and smallest(mid) >= -tol else (inside, mid)
             edges.append(inside)
-        lo, hi = edges
-        pad = (hi - lo) * 0.05 + 1e-13
-        grid = np.linspace(max(lo - pad, 1e-14), hi + pad, 1001)
-    return float(lo), float(hi)
+        found = lo, hi = edges
+        pad = (hi - lo) * 0.05 + 1e-13 * top
+        grid = np.linspace(max(lo - pad, 1e-12 * top), hi + pad, 1001)
+    if found is None:
+        raise RuntimeError("no allowed value was found")
+    return float(found[0]), float(found[1])
 
 
 def _canonical(w, parity, swaps):
@@ -83,15 +88,26 @@ def word_bounds(action, observable, length=3, sense="both", solver="CLARABEL", *
         import cvxpy as cp
     except ImportError as e:
         raise ImportError("word_bounds needs cvxpy: pip install matrixmc[bootstrap]") from e
+    if sense not in ("both", "lower", "upper"):
+        raise ValueError('sense must be "both", "lower" or "upper"')
     if any("|" in w for w in action):
         raise ValueError("word_bounds supports single traces only")
     letters = "".join(sorted(set("".join(action))))
     if not set(observable) <= set(letters) or not observable:
         raise ValueError(f"the observable must be a word in the letters {letters}")
+    # like WordModel, take the real part: a word stands for the mean of itself and its reverse
+    action = _collect((v, c / 2) for w, c in action.items() for v in (w, w[::-1]))
+    # rescale the letters so that the averages of all words are roughly of order one
+    size = lambda t: sum(abs(c) * len(w) * np.exp(t * len(w)) for w, c in action.items()) - len(letters)
+    lo, hi = -50.0, 50.0
+    for _ in range(100):
+        lo, hi = ((lo + hi) / 2, hi) if size((lo + hi) / 2) < 0 else (lo, (lo + hi) / 2)
+    unit = float(np.exp(lo))
+    action = {w: c * unit ** len(w) for w, c in action.items()}
     parity = [k for k in letters if all(w.count(k) % 2 == 0 for w in action)]
     plain = [str.maketrans("", "")]
     cyc = lambda w: _canonical(w, (), plain)
-    total = lambda a: {k: round(v, 14) for k, v in sorted(_collect((cyc(w), c) for w, c in a.items()).items()) if v}
+    total = lambda a: {k: round(v, 12) for k, v in sorted(_collect((cyc(w), c) for w, c in a.items()).items()) if round(v, 12)}
     swaps = []
     for p in itertools.permutations(letters):
         t = str.maketrans(letters, "".join(p))
@@ -149,7 +165,9 @@ def word_bounds(action, observable, length=3, sense="both", solver="CLARABEL", *
         elif problem.status not in ("optimal", "optimal_inaccurate"):
             raise RuntimeError(f"the solver reports: {problem.status}")
         else:
-            out.append(float(problem.value))
+            if problem.status == "optimal_inaccurate":
+                warnings.warn(f"the solver did not reach its accuracy; the {s} bound is only approximate", stacklevel=2)
+            out.append(float(problem.value) * unit ** len(observable))
     return tuple(out) if sense == "both" else out[0]
 
 

@@ -19,7 +19,7 @@ import tempfile
 
 import numpy as np
 
-FLAGS = ["-std=c99", "-O3", "-march=native", "-ffast-math", "-fno-finite-math-only", "-fopenmp-simd", "-shared", "-fPIC"]
+FLAGS = ["-std=c99", "-O3", "-march=native", "-ffast-math", "-fno-finite-math-only", "-fopenmp-simd", "-fPIC"]
 
 
 class _Model(ctypes.Structure):
@@ -49,28 +49,41 @@ def library():
         raise RuntimeError('backend="c" needs a C compiler; none of cc, gcc, clang was found. Set the environment variable CC.')
     code = b"".join((source() / f).read_bytes() for f in ("matrixmc.h", "matrixmc.c"))
     key = hashlib.sha256(code + " ".join(cc + FLAGS + [platform.machine(), _cpu()]).encode()).hexdigest()[:16]
-    cache = pathlib.Path(os.environ.get("MATRIXMC_CACHE") or pathlib.Path(os.environ.get("XDG_CACHE_HOME") or "~/.cache").expanduser() / "matrixmc")
-    path = cache / f"matrixmc-{key}.so"
-    if not path.exists():
-        cache.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(suffix=".so", dir=cache)
-        os.close(fd)
-        try:
-            for openmp in (["-fopenmp"], []):  # some compilers come without OpenMP
-                done = subprocess.run([*cc, *FLAGS, *openmp, str(source() / "matrixmc.c"), "-o", tmp, "-lm"], capture_output=True, text=True)
-                if done.returncode == 0:
-                    break
-            else:
-                raise RuntimeError(f"compiling matrixmc.c failed:\n{done.stderr}")
-            os.replace(tmp, path)
-        finally:
-            if os.path.exists(tmp):
-                os.remove(tmp)
-    lib = ctypes.CDLL(str(path))
+    cache = pathlib.Path(os.environ.get("MATRIXMC_CACHE") or pathlib.Path(os.environ.get("XDG_CACHE_HOME") or "~/.cache") / "matrixmc")
+    path = cache.expanduser().resolve() / f"matrixmc-{key}.so"
+    try:
+        lib = ctypes.CDLL(str(path))
+    except OSError:  # missing or damaged
+        _compile(cc, path)
+        lib = ctypes.CDLL(str(path))
     d = ctypes.POINTER(ctypes.c_double)
     lib.mmc_integrate_chains.argtypes = [ctypes.POINTER(_Model), ctypes.c_int32, d, d, d, d, ctypes.c_double, ctypes.c_int32, d, d, d]
     lib.mmc_integrate_chains.restype = None
     return lib
+
+
+def _compile(cc, path):
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = tempfile.mkdtemp(dir=path.parent)
+    except OSError as e:
+        raise RuntimeError(f"cannot write to {path.parent}: {e.strerror}. Set the environment variable MATRIXMC_CACHE to another directory.") from e
+    try:
+        for openmp in (["-fopenmp"], []):  # some compilers come without OpenMP
+            # linked without -ffast-math, with which gcc would switch off denormal numbers in the whole Python process
+            for args in ([*FLAGS, "-c", str(source() / "matrixmc.c"), "-o", f"{tmp}/a.o"], ["-shared", f"{tmp}/a.o", "-o", f"{tmp}/a.so", "-lm"]):
+                try:
+                    done = subprocess.run([*cc, *openmp, *args], capture_output=True, text=True)
+                except OSError as e:
+                    raise RuntimeError(f"cannot run the C compiler {cc[0]!r}: {e.strerror}. Set the environment variable CC.") from e
+                if done.returncode:
+                    break
+            else:
+                os.replace(f"{tmp}/a.so", path)
+                return
+        raise RuntimeError(f"compiling matrixmc.c failed:\n{done.stderr}")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def supports(model):

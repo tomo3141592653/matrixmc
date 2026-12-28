@@ -23,7 +23,7 @@ The program uses the weight |Pf M| = |det M|^{1/2} and **leaves out the phase**.
 
 * D = 4 integral: the determinant is positive and nothing is lost.
 * `PolarizedIKKT` with N = 2: the Pfaffian is positive (arXiv:2507.18472).
-* `AdjointEguchiKawai`: the determinant is real; see [Models](models.md).
+* `AdjointEguchiKawai`: positive for D = 4, real for D = 2, complex for D = 3; see [Models](models.md).
 * Other cases: the phase is an approximation that you have to justify. In BFSS and BMN it is usually assumed to be harmless at the
   temperatures studied; for the IKKT model with N ≥ 3 it is known to matter. For small systems you can compute the phase of det M:
 
