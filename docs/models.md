@@ -59,8 +59,8 @@ representations of SU(N) then contribute. `potential` adds words in the notation
 quartic = mm.GaugedQM(6, D=1, T=0.5, sites=12, mass2=1.0, potential={"AAAA": 0.5})
 ```
 
-**`BFSS(N, T)`** is D = 9 without masses. **`BMN(N, mu, T)`** has masses μ (three matrices), μ/2 (six) and α = 3μ/2. This μ is
-three times the μ of Berenstein, Maldacena and Nastase; the fuzzy-sphere vacuum is X_i = μ J_i.
+**`BFSS(N, T)`** is D = 9 without masses. **`BMN(N, mu, T)`** has masses μ (three matrices), μ/2 (six) and α = 3μ/2. In the
+convention with masses μ/3, μ/6 and μ/4 (fermions), `mu` is μ/3. The fuzzy-sphere vacuum is X_i = `mu` J_i.
 
 | observable | |
 |---|---|

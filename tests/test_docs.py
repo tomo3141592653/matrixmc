@@ -5,10 +5,10 @@ import re
 import pytest
 
 DOCS = pathlib.Path(__file__).parents[1] / "docs"
-PAGES = [p for p in sorted(DOCS.glob("*.md")) if "```python" in p.read_text()]
+PAGES = [p for p in sorted(DOCS.rglob("*.md")) if "```python" in p.read_text()]
 
 
-@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.stem)
+@pytest.mark.parametrize("page", PAGES, ids=lambda p: str(p.relative_to(DOCS)))
 def test_page(page, tmp_path, monkeypatch):
     if page.stem == "extending":
         pytest.importorskip("torch")
