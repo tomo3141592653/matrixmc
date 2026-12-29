@@ -32,7 +32,7 @@ of `step`.
 For a model of your own, subclass `mm.ComplexModel` and give `drift(state)`. It must be holomorphic: use the inverse of U, never U⁺ or a
 complex conjugate.
 
-Known limit: `ComplexPolarizedIKKT` at N = 3 has not reproduced the exact result. See [Validation](validation.md).
+Known limit: `ComplexPolarizedIKKT` at N = 3 is not confirmed: short runs depend on the starting point, and the program warns. See [Validation](validation.md).
 
 ## States from the Hamiltonian
 

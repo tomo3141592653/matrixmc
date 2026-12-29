@@ -91,7 +91,7 @@ within errors (a test). There is no comparison with published values yet.
 | SU(2) Lorentzian model, D = 10, γ = 4, ε = 0.8 | agrees |
 | the same with γ = 2, ε = 0.6 | **wrong**, and the program warns |
 | Gross–Witten with b1 = 1 + 0.5i, b2 = 0.8 + 0.1i | **wrong**, and the program warns |
-| polarized IKKT, N = 3, Ω = 4: d log Z/dΩ | **−0.12(19), exact 0.514**; the program warns. The run was probably too short: hybrid Monte Carlo without the phase gives 0.68(18) and 0.59(18) from two different starts, and its chains differ from each other just as much |
+| polarized IKKT, N = 3, Ω = 4: d log Z/dΩ | **not settled**; exact 0.514. Langevin time 40 gives −0.12(19) from small random matrices and 0.74(20) from configurations equilibrated with hybrid Monte Carlo. The two starts disagree, so these runs are too short, and the program warns in both. Hybrid Monte Carlo without the phase gives 0.68(18) and 0.59(18) |
 
 ## Hamiltonian and bootstrap
 
