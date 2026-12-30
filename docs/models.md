@@ -12,7 +12,9 @@ All actions are of order N², with the 't Hooft coupling set to one. X are trace
 | D0-branes at finite temperature | `BFSS`, `BMN`; with `fermions="rational"` the supersymmetric models |
 | matrix quantum mechanics with a potential, one or more matrices | `GaugedQM` |
 | large-N gauge theory on one site | `EguchiKawai` |
-| the same with adjoint fermions | `AdjointEguchiKawai` |
+| the same with some directions left on a lattice | `LatticeGauge` |
+| Eguchi–Kawai with adjoint fermions | `AdjointEguchiKawai` |
+| a scalar field on concentric fuzzy spheres | `FuzzyOnion` |
 | random matrices, two-matrix models, Dirac ensembles | `OneMatrix`, `WordModel` |
 | one unitary matrix | `GrossWitten` |
 | a complex action, the Lorentzian model | `ComplexYangMills`, `LorentzianYangMills` with [`langevin`](methods.md#complex-actions) |
@@ -29,6 +31,8 @@ The cubic term acts on the first three matrices. For α² ≥ 2m² the classical
 r = (α + √(α² − 2m²))/2.
 
 ```python
+import numpy as np
+
 import matrixmc as mm
 
 m = mm.YangMills(6, 3, myers=1.5)
@@ -48,6 +52,30 @@ two = mm.WordModel(8, {"AA": 0.5, "BB": 0.5, "ABAB": -h, "AABB": h}, observe=["A
 is S = N Tr( A²/2 + B²/2 − h ABAB + h A²B² ). `"AA|BB"` stands for a product of two traces.
 
 **`EguchiKawai(N, D, lam, twist)`** and **`GrossWitten(N, lam)`** are integrals over unitary matrices.
+
+**`LatticeGauge(N, shape, lam, twist)`** is lattice gauge theory in which every direction of length 1 is reduced. `shape=(1, 1, 1, 1)` is the
+Eguchi–Kawai model and `shape=(L, L, L, L)` the usual Wilson action, with `lam` = 2N²/β. `loop_a` is the average of |Tr W|/N for the lines W around direction a;
+in a reduced direction it must stay of order 1/N, because the reduced model describes the large-N theory only while the center symmetry is not broken.
+`lam` may be a matrix with one coupling for each plane. The arrays have the shape (chains, *shape, D, N, N).
+
+```python
+strip = mm.LatticeGauge(3, (4, 4, 1), lam=2.0)
+s = mm.sample(strip, n=200, chains=4, seed=1)
+s["plaquette"], s["loop_3"]
+```
+
+**`FuzzyOnion(M, a, b, c, spacing)`** is the φ⁴ theory on a ball of M concentric fuzzy spheres ([arXiv:2309.00576](https://arxiv.org/abs/2309.00576)). The layer
+N is an N × N matrix, called `X1`, ..., `XM`. Neighbouring layers are coupled through the coefficients of the same Y_lm. The kinetic term
+is minus the Laplace operator, so `a` is positive. The papers write the two parts of the Laplacian with a common sign; we use the sign for which the kinetic term is positive.
+
+```python
+onion = mm.FuzzyOnion(6, a=1.0, b=-1.0, c=2.0)
+s = mm.sample(onion, n=400, chains=4, seed=1, keep_every=10)
+print(s)
+eigenvalues = np.linalg.eigvalsh(s.flat("X6"))     # of the outermost layer
+```
+
+For large −b the field orders and the chains stay near different minima for a long time: start runs from several states and look at the warnings.
 
 **`AdjointEguchiKawai(N, D, lam, kappa, flavors)`** adds Wilson fermions in the adjoint representation for D = 2, 3, 4. `flavors` counts
 Dirac flavors, and 1/2 is one Majorana flavor. The weight contains |det M|.

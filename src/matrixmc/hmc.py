@@ -24,6 +24,10 @@ def _backend(name, seed, device):
     raise ValueError(f"backend must be 'numpy', 'c' or 'torch', not {name!r}")
 
 
+def _size(model, f):
+    return getattr(f, "N", None) or model.N
+
+
 def initial_state(model: Model, chains, backend, start="cold"):
     """'cold': zero / unit matrices. 'hot': small Gaussian / Haar random matrices."""
     if start not in ("cold", "hot"):
@@ -32,8 +36,8 @@ def initial_state(model: Model, chains, backend, start="cold"):
     for k, f in model.fields.items():
         shape = (chains, *f.shape)
         if isinstance(f, Hermitian):
-            h = random_hermitian(backend, shape, model.N, f.traceless)
-            out[k] = h * (model.N**-0.5 if start == "hot" else 0.0)
+            h = random_hermitian(backend, shape, _size(model, f), f.traceless)
+            out[k] = h * (_size(model, f)**-0.5 if start == "hot" else 0.0)
         elif start == "hot":
             u = random_unitary(backend, shape, model.N)
             if f.special:
@@ -53,7 +57,7 @@ def _checked(model, start, xp):
     out, chains = {}, None
     for k, f in model.fields.items():
         x = xp.asarray(start[k])
-        want = (*f.shape, model.N, model.N)
+        want = (*f.shape, _size(model, f), _size(model, f))
         chains = chains or x.shape[0]
         if tuple(x.shape) != (chains, *want):
             raise ValueError(f"start[{k!r}] must have shape (chains, {', '.join(map(str, want))}), not {tuple(x.shape)}")
@@ -98,6 +102,10 @@ def _move(model, state, P, eps):
     if not model.fast_steps:
         return _drift(model, state, P, eps), P
     h = eps / model.fast_steps
+    if model.pseudo and model.pseudo.native and hasattr(model, "V"):
+        from . import native
+
+        return native.integrate(model, state, P, h, model.fast_steps)[:2]
     F = _forces(model, state, True)[1]
     for i in range(model.fast_steps):
         P = _kick(model, P, F, OMELYAN * h * (1 if i == 0 else 2))
@@ -137,7 +145,7 @@ def _steps(length, eps):
 
 def random_momenta(model, chains, backend):
     return {
-        k: local(random_hermitian(backend, (chains, *f.shape), model.N,
+        k: local(random_hermitian(backend, (chains, *f.shape), _size(model, f),
                                   getattr(f, "traceless", False) or getattr(f, "special", False)), 1)
         for k, f in model.fields.items()
     }
@@ -244,11 +252,12 @@ def sample(model: Model, n=1000, chains=8, warmup=None, seed=None, start=None, *
 
     ``step_size`` (0.1 if not given) is only the first guess: it is tuned during ``warmup`` (default n//4, at
     least 100) to the acceptance ``target`` (default 0.8, or 0.97 where the matrices have heavy tails, because a
-    larger step cannot enter the tail) and then frozen; with ``warmup=0`` it is used as it is.
+    larger step cannot enter the tail, and 0.95 for super Yang-Mills integrals) and then frozen; with ``warmup=0`` it is used as it is.
     ``length`` is the mean trajectory length (default 1); each trajectory is up to 20% shorter or longer, which
     avoids periodic orbits. ``integrator`` is "omelyan" (default) or "leapfrog", ``backend`` "numpy", "c" or "torch",
     ``device`` "cpu" (default) or "cuda". "c" gives the same chains as "numpy" up to rounding and is faster for small N; it
-    supports the bosonic :class:`YangMills` and :class:`GaugedQM` models and compiles a C file on first use.
+    supports Yang-Mills models and matrix quantum mechanics, both also with rational fermions, and :class:`AdjointEguchiKawai`, and
+    compiles a C file on first use.
 
     ``start`` is "cold" (default for most models), "hot", a dictionary of arrays with a chain axis in front, or a previous :class:`Samples` to
     continue from. Then warmup defaults to 0, the settings and the random stream are taken over, and the result
@@ -269,8 +278,8 @@ def sample(model: Model, n=1000, chains=8, warmup=None, seed=None, start=None, *
         from . import native
 
         if not native.supports(model) or integrator != "omelyan":
-            raise ValueError('backend="c" supports YangMills and GaugedQM (BFSS, BMN) without fermions or a potential and with the commutator term, '
-                             'with integrator="omelyan"')
+            raise ValueError('backend="c" supports Yang-Mills models, matrix quantum mechanics (BFSS, BMN) without a potential and with the commutator '
+                             'term, both also with fermions="rational", and AdjointEguchiKawai, all with integrator="omelyan"')
         native.library()
     if prev:
         warmup = 0 if warmup is None else warmup
@@ -286,6 +295,8 @@ def sample(model: Model, n=1000, chains=8, warmup=None, seed=None, start=None, *
     else:
         state = initial_state(model, chains, xp, start)
     warmup = max(100, n // 4) if warmup is None else warmup
+    if model.pseudo:
+        model.pseudo.native = backend == "c"
     with _active(model, backend, device) as comm:
         if comm:  # everything random or given by the user comes from the first process
             xp.set_state(comm.agree(xp.get_state()))
@@ -319,7 +330,7 @@ def _run(model, n, chains, warmup, state, xp, length, eps, target, integrator, k
             tau, steps = _linalg.COMM.agree((tau, steps))
         H0 = S + kinetic_energy(P)
         with np.errstate(over="ignore", invalid="ignore"):
-            if backend == "c":
+            if backend == "c" and not model.fast_steps:
                 new, P, S1, F1 = native.integrate(model, state, P, tau / steps, steps)
             else:
                 new, P, S1, F1 = integrate(model, state, P, tau / steps, steps, F, integrator)

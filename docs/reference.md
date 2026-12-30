@@ -11,11 +11,12 @@ Draw `n` trajectories in each of `chains` independent chains.
 
 `step_size` (0.1 if not given) is only the first guess: it is tuned during `warmup` (default n//4, at
 least 100) to the acceptance `target` (default 0.8, or 0.97 where the matrices have heavy tails, because a
-larger step cannot enter the tail) and then frozen; with `warmup=0` it is used as it is.
+larger step cannot enter the tail, and 0.95 for super Yang-Mills integrals) and then frozen; with `warmup=0` it is used as it is.
 `length` is the mean trajectory length (default 1); each trajectory is up to 20% shorter or longer, which
 avoids periodic orbits. `integrator` is "omelyan" (default) or "leapfrog", `backend` "numpy", "c" or "torch",
 `device` "cpu" (default) or "cuda". "c" gives the same chains as "numpy" up to rounding and is faster for small N; it
-supports the bosonic `YangMills` and `GaugedQM` models and compiles a C file on first use.
+supports Yang-Mills models and matrix quantum mechanics, both also with rational fermions, and `AdjointEguchiKawai`, and
+compiles a C file on first use.
 
 `start` is "cold" (default for most models), "hot", a dictionary of arrays with a chain axis in front, or a previous `Samples` to
 continue from. Then warmup defaults to 0, the settings and the random stream are taken over, and the result
@@ -68,6 +69,22 @@ Eguchi-Kawai reduced model of lattice Yang-Mills theory, optionally twisted.
 
 `lam` is the lattice 't Hooft coupling g^2 N, i.e. 1/lam = beta/(2N^2).
 `twist` is an antisymmetric integer matrix, or an integer used for every a<b.
+```
+
+### `FuzzyOnion(M, a=1.0, b=0.0, c=0.0, spacing=1.0)`
+
+```text
+A Hermitian scalar field on a ball made of M concentric fuzzy spheres (arXiv:2309.00576).
+
+The layer at radius r = N spacing is an N x N matrix, N = 1, ..., M, called `X1`, ..., `XM`. With Psi the block-diagonal matrix of all,
+
+    S = 4 pi spacing^2 Tr r ( a Psi K Psi + b Psi^2 + c Psi^4 ),    K = [L_i, [L_i, .]] / r^2 - d^2/dr^2 - (2/r) d/dr.
+
+K is minus the Laplace operator. The radial derivatives compare neighbouring layers through the coefficients of the same Y_lm,
+and the field vanishes outside the ball. The quadratic part must be positive if c = 0.
+
+Observables: `action`, divided by the number of variables; `virial`, exactly 1; `phi2`, the average of Psi^2 over the ball;
+`phi`, |average of Psi| over the ball; `phi_outer` = |Tr X_M|/M. Both are large in the uniformly ordered phase.
 ```
 
 ### `GaugedQM(N, D=9, T=1.0, sites=16, mass2=0.0, myers=0.0, kinetic=simple, commutator=True, potential=None, fixed=None, gauged=True, traceless=None)`
@@ -177,6 +194,25 @@ with it concentric fuzzy spheres are classical solutions, see `fuzzy_spheres`.
 Without a mass the distribution of Tr X^2 has a power-law tail, P(R) ~ R^(-tail-1) for R^2 = Tr X^2, from
 configurations with some eigenvalues far away. The integral exists only for tail > 0, <Tr X^2> for
 tail > 2, and its error bar for tail > 4. `model.tail` holds the number.
+```
+
+### `LatticeGauge(N, shape, lam, twist=0)`
+
+```text
+SU(N) lattice gauge theory on a periodic lattice of `shape` sites, optionally twisted.
+
+    S = -sum_x sum_{a<b} N/lam_ab 2 Re( z_ab Tr U_a(x) U_b(x+a) U_a(x+b)^+ U_b(x)^+ ),   z_ab = exp(2 pi i twist_ab / N)
+
+A direction of length 1 is reduced: `shape=(1, 1, 1, 1)` is the model of `EguchiKawai`, `(8, 8, 1, 1)` keeps
+two directions, and `(8, 8, 8, 4)` is the usual Wilson action, with lam = 2 N^2 / beta.
+
+`lam` is the lattice 't Hooft coupling, one number or a symmetric D x D matrix with one value for each plane (for
+different lattice spacings in different directions). `twist` is an integer or an antisymmetric integer matrix;
+the factor z_ab stands at every plaquette of the plane.
+
+Observables: `plaquette`, the average of Re(z Tr P)/N over all planes; `plaquette_ab` for each plane if they are not all
+equivalent; `loop_a`, the average of |Tr W|/N over the closed straight lines W in direction a = 1, ..., D. It is of order
+1/N as long as the center symmetry is not broken, which reduction needs.
 ```
 
 ### `BFSS(N, T=1.0, sites=16, D=9, kinetic=simple, fermions=None, **options)`
@@ -306,10 +342,11 @@ The numbers are as accurate as the solver, about 1e-6.
 
 ## Fields
 
-### `Hermitian(shape = (), traceless = False, scale = 1.0)`
+### `Hermitian(shape = (), traceless = False, scale = 1.0, N: int | None = None)`
 
 ```text
-A set of Hermitian matrices. `shape` holds the labels, e.g. `(D,)` or `(sites, D)`.
+A set of Hermitian matrices. `shape` holds the labels, e.g. `(D,)` or `(sites, D)`. `N` is for models with
+matrices of different sizes.
 ```
 
 ### `Unitary(shape = (), special = False, scale = 1.0)`
@@ -442,6 +479,15 @@ Large-N limit of `gross_witten`.
 Mean plaquette of the D=2 Eguchi-Kawai model for N = 2.
 
 Characters integrate to int dU dV chi_r(U V U^+ V^+) = 1/d_r, so Z(k) = sum_n I_n(4k)/(2k) with k = 2/lam.
+```
+
+### `exact.lattice_gauge_su2(lam, plaquettes, twist=0)`
+
+```text
+Mean plaquette of SU(2) lattice gauge theory in two dimensions on a periodic lattice with this number of plaquettes.
+
+The weight of a plaquette is sum_n n a_n chi_n with a_n = 2 I_n(x)/x and x = 8/lam, and gluing the plaquettes to a torus
+leaves Z = sum_n a_n^plaquettes.
 ```
 
 ### `exact.gauged_oscillator(N, D, T, sites, mass, kinetic=simple, grid=None)`

@@ -355,6 +355,8 @@ def langevin(model: ComplexModel, time=100.0, chains=8, warmup=None, *, step=0.0
     records = int(round(time / interval))
     if records < 4:
         raise ValueError("time must be at least 4 intervals")
+    if any(getattr(f, "N", None) not in (None, model.N) for f in model.fields.values()):
+        raise ValueError("langevin needs matrices that all have the size N of the model")
     xp, N = NumpyBackend(seed), model.N
     if isinstance(start, LangevinSamples):
         if seed is None:

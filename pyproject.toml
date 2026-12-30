@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "matrixmc"
-version = "0.2.0"
+version = "0.3.0"
 description = "Matrix models: Monte Carlo for Yang-Mills, IKKT, BFSS/BMN and Eguchi-Kawai with and without fermions, complex Langevin, energy levels, bootstrap"
 readme = "README.md"
 license = "MIT"

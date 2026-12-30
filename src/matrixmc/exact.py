@@ -101,6 +101,21 @@ def eguchi_kawai_su2(lam, twist=0):
     return float((dz / z - 1 / k) / 4)
 
 
+def lattice_gauge_su2(lam, plaquettes, twist=0):
+    """Mean plaquette of SU(2) lattice gauge theory in two dimensions on a periodic lattice with this number of plaquettes.
+
+    The weight of a plaquette is sum_n n a_n chi_n with a_n = 2 I_n(x)/x and x = 8/lam, and gluing the plaquettes to a torus
+    leaves Z = sum_n a_n^plaquettes.
+    """
+    x = 8 / lam
+    n = np.arange(1, int(40 + 4 * x))
+    a = 2 * ive(n, x) / x
+    da = (ive(n - 1, x) + ive(n + 1, x)) / x - a / x
+    p = (a / a[0]) ** plaquettes * (-1.0) ** ((n - 1) * twist * plaquettes)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return float((p * np.where(a > 0, da / a, 0)).sum() / p.sum())
+
+
 def gauged_oscillator(N, D, T, sites, mass, kinetic="simple", grid=None):
     """D gauged harmonic oscillators in the adjoint of SU(N), N = 2 or 3, on the time lattice.
 

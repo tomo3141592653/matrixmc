@@ -16,6 +16,16 @@ module matrixmc
     type(c_ptr) :: mass2
   end type
 
+  ! Fermions, see matrixmc.h. C reads gamma(spinor, spinor, d) and mass(spinor, spinor) as the transposed matrices too, and with
+  ! transposed colour matrices the commutators change sign. For ordinary Fortran matrices X, f and gamma pass
+  ! -transpose(gamma(:, :, a)) and transpose(mass); on a time lattice also the adjoint of U in place of U.
+  integer(c_int32_t), parameter :: mmc_point = 0, mmc_time = 1, mmc_wilson = 2, mmc_max_shifts = 32
+  type, bind(c) :: mmc_fermion
+    integer(c_int32_t) :: kind, n, d, spinor, sites
+    real(c_double) :: a = 1, c(3) = [-1, 1, 0]
+    type(c_ptr) :: gamma, mass = c_null_ptr, half = c_null_ptr, sign = c_null_ptr  ! "half" is A in matrixmc.h
+  end type
+
   interface
     function mmc_action_force(m, x, u, fx, fu) bind(c) result(s)
       import
@@ -46,6 +56,26 @@ module matrixmc
       integer(c_int64_t), intent(inout) :: state(4)
       real(c_double), intent(out) :: obs(4, *)
       integer(c_int32_t) :: accepted
+    end function
+    function mmc_fermion_solve(op, chains, x, u, rhs, m, shift, tol, max_iter, single, sol, status) bind(c) result(error)
+      import
+      type(mmc_fermion), intent(in) :: op
+      integer(c_int32_t), value :: chains, m, max_iter, single
+      complex(c_double_complex), intent(in) :: x(*), u(*), rhs(*)
+      real(c_double), intent(in) :: shift(m)
+      real(c_double), value :: tol
+      complex(c_double_complex), intent(out) :: sol(*)
+      integer(c_int32_t), intent(out) :: status(chains)
+      integer(c_int32_t) :: error
+    end function
+    function mmc_fermion_force(op, chains, x, u, m, c, sol, single, fx, fu) bind(c) result(error)
+      import
+      type(mmc_fermion), intent(in) :: op
+      integer(c_int32_t), value :: chains, m, single
+      complex(c_double_complex), intent(in) :: x(*), u(*), sol(*)
+      real(c_double), intent(in) :: c(m)
+      complex(c_double_complex), intent(out) :: fx(*), fu(*)
+      integer(c_int32_t) :: error
     end function
   end interface
 

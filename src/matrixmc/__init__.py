@@ -11,10 +11,12 @@ from .complex_langevin import (ComplexGrossWitten, ComplexModel, ComplexPolarize
 from .models import (AdjointEguchiKawai, BFSS, BMN, CustomModel, EguchiKawai, GaugedQM, GrossWitten, Hermitian, Model, OneMatrix,
                      PolarizedIKKT, SuperYangMills,
                      SuperQM, Unitary, WordModel, YangMills, fuzzy_spheres, holonomy, spin_matrices, time_correlator)
+from .lattice import LatticeGauge
+from .onion import FuzzyOnion
 from .stats import Estimate, estimate, jackknife
 
-__version__ = "0.2.0"
-__all__ = ["AdjointEguchiKawai", "BFSS", "BMN", "Branes", "ComplexGrossWitten", "ComplexModel", "ComplexPolarizedIKKT", "ComplexYangMills", "CustomModel", "EguchiKawai", "Estimate", "GaugedQM", "GrossWitten", "Hermitian",
+__version__ = "0.3.0"
+__all__ = ["AdjointEguchiKawai", "BFSS", "BMN", "Branes", "ComplexGrossWitten", "ComplexModel", "ComplexPolarizedIKKT", "ComplexYangMills", "CustomModel", "EguchiKawai", "Estimate", "FuzzyOnion", "GaugedQM", "GrossWitten", "Hermitian",
            "Model", "OneMatrix", "PolarizedIKKT", "Samples", "SuperQM", "SuperYangMills", "Unitary", "WordModel", "YangMills", "comm", "dag", "estimate", "exact", "fuzzy_spheres", "holonomy",
-           "jackknife", "LangevinSamples", "LorentzianYangMills", "langevin", "States", "load", "lowest_states", "maximally_diagonalize", "norm2", "quartic_bounds", "radial_density", "sample", "spin_matrices", "split_sites", "time_correlator",
+           "jackknife", "LangevinSamples", "LatticeGauge", "LorentzianYangMills", "langevin", "States", "load", "lowest_states", "maximally_diagonalize", "norm2", "quartic_bounds", "radial_density", "sample", "spin_matrices", "split_sites", "time_correlator",
            "trace", "word_bounds"]

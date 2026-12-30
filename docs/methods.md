@@ -77,14 +77,16 @@ Both assume the symmetric phase: averages that are odd under a symmetry of the a
 
 ## C and Fortran
 
-`backend="c"` runs the molecular dynamics of the bosonic `YangMills` and `GaugedQM` models (including `BFSS` and `BMN`) in C:
+`backend="c"` runs the molecular dynamics of `YangMills` and `GaugedQM` models (including `BFSS` and `BMN`) in C. With fermions
+(`SuperQM`, `SuperYangMills`, `PolarizedIKKT`, `AdjointEguchiKawai`, all with `fermions="rational"`) it runs the conjugate gradient solver and the forces in C:
 
 ```
 s = mm.sample(mm.BFSS(8, T=1.0, sites=8), n=1000, backend="c")
 ```
 
 The chains are those of `backend="numpy"` until rounding errors, which grow along the chain, become visible. The source is compiled on first use, so a C compiler must be installed.
-`OMP_NUM_THREADS` sets the number of threads. Models with fermions, with a `potential` or with `commutator=False` are not supported.
+`OMP_NUM_THREADS` sets the number of threads. Models with a `potential`, with `commutator=False` or with `fermions="exact"` are not supported.
+The threads share the chains. For the models without time, up to 8 chains run together on one thread, so use more than 8 chains with several threads.
 The compiled file is kept in `~/.cache/matrixmc`; if you set `MATRIXMC_CACHE`, choose a directory that only you can write to.
 
 Time per force evaluation compared with NumPy (BFSS, 8 sites, 8 chains, Ryzen 5 3600 that was also doing other work):
@@ -97,8 +99,18 @@ Time per force evaluation compared with NumPy (BFSS, 8 sites, 8 chains, Ryzen 5 
 | 8 | 3.9 | 9 |
 | 16 | 1.5 | 4 |
 
-The same source works without Python. `matrixmc.h` declares the action, the forces, the integrator and a small hybrid Monte Carlo
-program, and `matrixmc.f90` is a Fortran module for it. Fortran sees the transposed matrices; the comment at the top of the module says what this means. `python -c "import matrixmc.native as n; print(n.source())"` prints where they are.
+With fermions, time per trajectory on one thread of the same machine, double precision:
+
+| model | chains | faster than NumPy |
+|---|---|---|
+| BFSS with a mass, N = 3, 8 sites | 1 | 15 times |
+| polarized IKKT, N = 4 | 8 | 6 |
+| Eguchi–Kawai with adjoint fermions, D = 4, N = 6 | 4 | 3 |
+
+`single=True` in the model runs the forces in single precision, where the solver is about twice as fast.
+
+The same source works without Python. `matrixmc.h` declares the action, the forces, the integrator, a small hybrid Monte Carlo
+program for bosons, and the solver and forces for fermions (there is no complete C program with fermions), and `matrixmc.f90` is a Fortran module for it. Fortran sees the transposed matrices; the comment at the top of the module says what this means. `python -c "import matrixmc.native as n; print(n.source())"` prints where they are.
 `examples/native` has a complete BFSS program in each language and a Makefile.
 
 ## Several GPUs or computers

@@ -86,25 +86,37 @@ static size_t workspace(const mmc_model *m)
     return n2 * (4 * D * L + L + 8 * (D + D * (D - 1) / 2 + 2) + 16);
 }
 
-/* The same product for W matrices at once: element (i, j) is stored as W real parts followed by W imaginary parts. */
 enum { W = 8 };
-static void mulw(int N, double alpha, const double *restrict A, const double *restrict B, double *restrict C)
+
+enum { MMC_MAX_PAIRS = 256 };
+typedef struct { int r, s; } pair;
+
+/* the pairs of spinor components (r, s) that sum_a gamma_a X_a, or its adjoint, connects */
+static int pairs(const mmc_fermion *op, int dagger, pair *p)
 {
-    for (int i = 0; i < N; i++)
-        for (int j = 0; j < N; j++) {
-            double r[W] = {0}, s[W] = {0};
-            for (int k = 0; k < N; k++) {
-                const double *a = A + 2 * W * (i * N + k), *b = B + 2 * W * (k * N + j);
-#pragma omp simd
-                for (int l = 0; l < W; l++) {
-                    r[l] += a[l] * b[l] - a[W + l] * b[W + l];
-                    s[l] += a[l] * b[W + l] + a[W + l] * b[l];
+    int k = 0;
+    for (int r = 0; r < op->n; r++)
+        for (int s = 0; s < op->n; s++)
+            for (int a = 0; a < op->D; a++) {
+                const double *c = op->gamma + 2 * ((a * op->n + (dagger ? s : r)) * op->n + (dagger ? r : s));
+                if (c[0] != 0 || c[1] != 0) {
+                    p[k].r = r, p[k++].s = s;
+                    break;
                 }
             }
-            double *c = C + 2 * W * (i * N + j);
-            for (int l = 0; l < W; l++) c[l] += alpha * r[l], c[W + l] += alpha * s[l];
-        }
+    return k;
 }
+
+#define REAL double
+#define FN(x) x##_f64
+#include "fermion.inc"
+#undef REAL
+#undef FN
+#define REAL float
+#define FN(x) x##_f32
+#include "fermion.inc"
+#undef REAL
+#undef FN
 
 /* Yang-Mills part of `count` <= W sites: adds c dV/dX to F and the terms of degree 2, 3, 4 to part */
 static void potential(const mmc_model *m, int count, const double *X, double c, double *F, double *part, double *w)
@@ -125,7 +137,7 @@ static void potential(const mmc_model *m, int count, const double *X, double c, 
             /* C = [Xa, Xb] = Q - Q^+, Q = Xa Xb */
             double *C = PAIR(a, b), sum = 0;
             memset(T, 0, nw * sizeof *T);
-            mulw(N, 1, Y + nw * a, Y + nw * b, T);
+            mul_f64(N, 1, Y + nw * a, Y + nw * b, T);
             for (int i = 0; i < N; i++)
                 for (int j = 0; j < N; j++) {
                     const double *q = T + 2 * W * (i * N + j), *z = T + 2 * W * (j * N + i);
@@ -143,7 +155,7 @@ static void potential(const mmc_model *m, int count, const double *X, double c, 
         /* F_a = - sum_b [Xb, [Xa, Xb]] = H + H^+ with H = sum_b [Xa, Xb] Xb */
         memset(G, 0, nw * sizeof *G);
         for (int b = 0; b < D; b++)
-            if (b != a) mulw(N, a < b ? 1 : -1, a < b ? PAIR(a, b) : PAIR(b, a), Y + nw * b, G);
+            if (b != a) mul_f64(N, a < b ? 1 : -1, a < b ? PAIR(a, b) : PAIR(b, a), Y + nw * b, G);
         const double *y = Y + nw * a, q = m->mass2[a];
         if (m->myers != 0 && a < 3) {
             const int b = (a + 1) % 3, d = (a + 2) % 3;
@@ -435,4 +447,37 @@ int32_t mmc_hmc(const mmc_model *m, double *X, double *U, double eps, int32_t st
     }
     free(w);
     return accepted;
+}
+
+/* ---- fermions ---- */
+
+int32_t mmc_fermion_solve(const mmc_fermion *op, int32_t chains, const double *X, const double *U, const double *rhs, int32_t m,
+                          const double *shift, double tol, int32_t max_iter, int32_t single, double *x, int32_t *status)
+{
+    const int time = op->kind == MMC_TIME, step = time ? 1 : W;
+    const size_t n2 = 2 * (size_t)op->N * op->N, nu = n2 * (time ? op->sites : op->D), nx = n2 * op->D * op->sites, nf = n2 * op->n * op->sites;
+    if (op->n > 16 || m > MMC_MAX_SHIFTS || op->kind < MMC_POINT || op->kind > MMC_WILSON || (op->kind != MMC_TIME && op->sites != 1)) return -2;
+    int failed = 0;
+#pragma omp parallel for schedule(dynamic) reduction(+ : failed)
+    for (int32_t c = 0; c < chains; c += step) {
+        const int g = chains - c < step ? chains - c : step;
+        const double *x0 = X ? X + nx * c : NULL, *u = U ? U + nu * c : NULL;
+        failed += !(single ? solve_group_f32 : solve_group_f64)(op, g, x0, u, rhs + nf * c, m, shift, tol, max_iter, x + nf * m * c, status + c);
+    }
+    return failed ? -1 : 0;
+}
+
+int32_t mmc_fermion_force(const mmc_fermion *op, int32_t chains, const double *X, const double *U, int32_t m, const double *c,
+                          const double *x, int32_t single, double *FX, double *FU)
+{
+    const int time = op->kind == MMC_TIME, step = time ? 1 : W;
+    const size_t n2 = 2 * (size_t)op->N * op->N, nu = n2 * op->sites, nx = nu * op->D, nf = nu * op->n;
+    if (op->n > 16 || op->kind < MMC_POINT || op->kind >= MMC_WILSON || (op->kind != MMC_TIME && op->sites != 1)) return -2;
+    int failed = 0;
+#pragma omp parallel for schedule(dynamic) reduction(+ : failed)
+    for (int32_t i = 0; i < chains; i += step) {
+        const int g = chains - i < step ? chains - i : step;
+        failed += !(single ? force_group_f32 : force_group_f64)(op, g, X + nx * i, time ? U + nu * i : NULL, m, c, x + nf * m * i, FX + nx * i, time ? FU + nu * i : NULL);
+    }
+    return failed ? -1 : 0;
 }

@@ -38,7 +38,7 @@ two = mm.CustomModel(
 s = mm.sample(two, n=50, chains=4, seed=1)
 ```
 
-`mm.Hermitian((5,))` is five matrices in one array; `traceless=True` and `mm.Unitary(special=True)` do what they say.
+`mm.Hermitian((5,))` is five matrices in one array, `mm.Hermitian(N=7)` a matrix whose size is not that of the model; `traceless=True` and `mm.Unitary(special=True)` do what they say.
 
 ## A model class
 

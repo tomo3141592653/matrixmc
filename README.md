@@ -42,8 +42,10 @@ pip install "matrixmc[torch] @ git+https://github.com/tomo3141592653/matrixmc"  
 | `BFSS(..., fermions="rational")`, `BMN(..., fermions="rational")` | the supersymmetric models (RHMC, without the phase of the Pfaffian); [what has been compared](docs/validation.md#quantum-mechanics-with-fermions) |
 | `SuperYangMills(N, D)`, `PolarizedIKKT(N, omega)` | super Yang–Mills integrals with D = 4, 6, 10 (IKKT) and the polarized IKKT model |
 | `EguchiKawai(N, D, lam, twist)` | reduced lattice gauge theory, unitary matrices, twisted or not |
-| `AdjointEguchiKawai(N, D, lam, kappa, flavors)` | the same with adjoint Wilson fermions, D = 2, 3, 4 |
+| `LatticeGauge(N, shape, lam, twist)` | the same with only some directions reduced: `(8, 8, 1, 1)`; also the usual Wilson action on a small lattice |
+| `AdjointEguchiKawai(N, D, lam, kappa, flavors)` | Eguchi–Kawai with adjoint Wilson fermions, D = 2, 3, 4 |
 | `ComplexYangMills`, `LorentzianYangMills`, `ComplexPolarizedIKKT`, `ComplexGrossWitten` | complex actions, sampled with `mm.langevin` |
+| `FuzzyOnion(M, a, b, c)` | scalar field on a ball of concentric fuzzy spheres, matrices of sizes 1 to M |
 | `OneMatrix(N, coeffs)`, `GrossWitten(N, lam)` | exactly solvable; good for learning and testing |
 | `WordModel(N, {"AA": 0.5, "BB": 0.5, "ABAB": -h, "AABB": h})` | any polynomial in Hermitian matrices, no derivatives to work out; `"AA\|BB"` is a product of traces, `fixed=` adds constant matrices |
 | `CustomModel(N, fields, action)` | any action of Hermitian and unitary matrices written in PyTorch |
@@ -59,7 +61,7 @@ s = mm.sample(model, backend="torch", device="cuda")
 
 `mm.maximally_diagonalize` finds D-brane positions from non-commuting matrices (arXiv:0901.4073).
 `mm.lowest_states` gives energy levels of small systems from the Hamiltonian, `mm.quartic_bounds` and `mm.word_bounds` give bootstrap bounds at N = ∞, and
-`backend="c"` runs the bosonic models in C, which C and Fortran programs can also call. See [Other methods](docs/methods.md).
+`backend="c"` runs Yang–Mills models and quantum mechanics in C, with and without fermions; C and Fortran programs can call the same code. See [Other methods](docs/methods.md).
 `mm.fuzzy_spheres` starts a run from concentric fuzzy spheres, `mm.time_correlator` gives two-point functions in time.
 
 The notebooks in `examples/` cover each area in a few cells: a [quick start](examples/01_quickstart.ipynb),
@@ -110,10 +112,10 @@ one core of a Ryzen 5 3600, GeForce RTX 2060, double precision, on a machine tha
 | complex actions (complex Langevin) | yes, where the method converges; it can fail, and the program tests for it |
 | Lorentzian IKKT | bosonic part, with a mass and a rotation angle; not the limits without them |
 | Eguchi–Kawai with adjoint fermions | yes; not yet compared with published values |
-| partial reduction (some directions on a lattice) | no |
+| partial reduction (some directions on a lattice) | yes, without fermions |
 | energy levels from the Hamiltonian | N = 2, and N = 3 with two matrices |
 | bootstrap bounds | one matrix with a quartic potential; several matrices with single-trace actions; no quantum mechanics |
-| C and Fortran | bosonic Yang–Mills and quantum mechanics; no fermions |
+| C and Fortran | Yang–Mills and quantum mechanics; the solver and the forces of fermions |
 | one system spread over several GPUs or machines | written and tested with two CPU processes, not yet on several GPUs |
 
 Other programs: [SYM1DMMMT](https://github.com/gbergner/SYM1DMMMT) (Fortran, BFSS/BMN on clusters and GPUs),
@@ -136,6 +138,7 @@ The code was written from the formulas in these papers.
 * K. Nagata, J. Nishimura, S. Shimasaki, *Argument for justification of the complex Langevin method and the condition for correct convergence*, arXiv:1606.07627
 * P. D. Anderson, M. Kruczenski, *Loop equations and bootstrap methods in the lattice*, arXiv:1612.08140
 * H. W. Lin, *Bootstraps to strings: solving random matrix models with positivity*, arXiv:2002.08387
+* S. Kováčik, J. Tekel, *Fuzzy onion as a matrix model*, arXiv:2309.00576
 * U. Wolff, *Monte Carlo errors with less errors*, hep-lat/0306017
 
 We compared results with M. Hanada's public

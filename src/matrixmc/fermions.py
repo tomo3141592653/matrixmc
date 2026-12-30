@@ -343,6 +343,7 @@ class PseudoFermion:
 
     Forces need not be accurate, only a fixed function of the fields, so that trajectories stay reversible: they use
     a coarser rational function and, with ``single=True``, single precision. The action is always in double precision.
+    ``native=True`` solves the equations in C; ``sample`` sets it for ``backend="c"``.
     """
 
     def __init__(self, op, condition=1e5, tol=1e-7, cg_tol=1e-9, force_tol=1e-5, single=False):
@@ -350,6 +351,7 @@ class PseudoFermion:
         self.p = getattr(op, "power", 0.25)
         self.cg_tol, self.force_tol, self.single = cg_tol, force_tol, single
         self.phi, self.bound, self.start, self.check = None, None, None, 0.0
+        self.native = False
         self.iterations = {"heat bath": 0, "force": 0, "action": 0}
 
     def _K(self, b):
@@ -360,12 +362,21 @@ class PseudoFermion:
             v = K(v / float(_norm2(v).max()) ** 0.5)
         return float((_inner(v, K(v)) / _norm2(v)).max())
 
-    def _power(self, K, p, v, tol, cg_tol, name):
+    def _power(self, X, U, p, v, tol, cg_tol, name):
         c0, c, b, _ = rational_power(p, self.condition, tol)
         # Along a trajectory a step that is too large can lead anywhere; without a solution the trajectory is rejected.
         # The action gets as many iterations as the heat bath, because it is needed for the same fields.
         strict = name == "heat bath"
-        x, n = multishift_cg(K, v, b * self.bound, cg_tol, max_iter=5000 if name == "force" else 20000, strict=strict)
+        max_iter = 5000 if name == "force" else 20000
+        if self.native:
+            from . import native
+
+            x, status = native.solve(self.op, X, U, v, b * self.bound, cg_tol, max_iter, self.single and name == "force")
+            if strict and (status == -1).any():
+                raise RuntimeError(f"conjugate gradient did not converge in {max_iter} iterations")
+            n = max(int(status.max()), 0)
+        else:
+            x, n = multishift_cg(self._K(self.op.prepare(X, U)), v, b * self.bound, cg_tol, max_iter=max_iter, strict=strict)
         self.iterations[name] += n
         return c0 * self.bound**p * v, c * self.bound ** (p + 1), x
 
@@ -376,7 +387,7 @@ class PseudoFermion:
         eta = traceless(local((backend.normal(shape) + 1j * backend.normal(shape)) / 2**0.5, 1))
         # power iteration underestimates; the margin also covers the change along a trajectory
         self.bound = 2.0 ** np.ceil(np.log2(1.5 * self._largest(K, eta)))
-        v, c, x = self._power(K, self.p / 2, eta, self.tol, self.cg_tol, "heat bath")
+        v, c, x = self._power(X, U, self.p / 2, eta, self.tol, self.cg_tol, "heat bath")
         self.phi = v + _combine(c, x)
         self.start = _norm2(eta)
         S = self.action(X, U)
@@ -385,11 +396,19 @@ class PseudoFermion:
         self.check = max(self.check, float((abs(S - self.start) / self.start).max()))
 
     def action(self, X, U):
-        K = self._K(self.op.prepare(X, U))
-        v, c, x = self._power(K, -self.p, self.phi, self.tol, self.cg_tol, "action")
+        v, c, x = self._power(X, U, -self.p, self.phi, self.tol, self.cg_tol, "action")
         return _inner(self.phi, v + _combine(c, x))
 
     def force(self, X, U):
+        if self.native:
+            from . import native
+
+            _, c, x = self._power(X, U, -self.p, self.phi, self.force_tol, self.force_tol, "force")
+            if not isinstance(self.op, WilsonFermion):
+                return native.fermion_force(self.op, X, U, -2 * c, x, self.single)
+            b = {k: a[:, None] for k, a in self.op.prepare(X, U).items()}
+            FX, FU = self.op.force(_weights(-2 * c, x) * self.op.apply(x, b), x, b)
+            return FX.sum(1), FU.sum(1)
         kind = X.dtype
         low = np.complex64 if not is_torch(X) else X.to(_torch().complex64).dtype
         to = (lambda v, t: v.astype(t)) if not is_torch(X) else (lambda v, t: v.to(t))
@@ -397,7 +416,7 @@ class PseudoFermion:
         if self.single:
             X, U, phi = to(X, low), to(U, low), to(phi, low)
         b = self.op.prepare(X, U)
-        _, c, x = self._power(self._K(b), -self.p, phi, self.force_tol, self.force_tol, "force")
+        _, c, x = self._power(X, U, -self.p, phi, self.force_tol, self.force_tol, "force")
         # dS = -sum_k c_k 2 Re < M x_k, dM x_k >
         b = {k: a[:, None] for k, a in b.items()}
         FX, FU = self.op.force(_weights(-2 * c, x) * self.op.apply(x, b), x, b)
@@ -406,7 +425,7 @@ class PseudoFermion:
     def mass_term(self, X, U):
         """The derivative of the action with respect to log(mass)."""
         b = self.op.prepare(X, U)
-        _, c, x = self._power(self._K(b), -self.p, self.phi, self.tol, self.cg_tol, "action")
+        _, c, x = self._power(X, U, -self.p, self.phi, self.tol, self.cg_tol, "action")
         y = self.op.apply(x, {k: a[:, None] for k, a in b.items()})
         return _inner(_weights(-2 * c, x) * y, self.op.mass_vertex(x))
 

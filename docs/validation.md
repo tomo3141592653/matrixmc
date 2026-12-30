@@ -79,6 +79,21 @@ Pseudofermions against the full determinant (N = 2, three matrices with mass 2, 
 
 Not finished: BMN with fermions against published values.
 
+## Lattice gauge theory and partial reduction
+
+| `LatticeGauge` | matrixmc | reference |
+|---|---|---|
+| SU(2), D = 2, lattices 1×1, 3×1, 3×2, with and without a twist | agrees (a test) | exact sum over characters |
+| all directions reduced | same action and force as `EguchiKawai` (a test) | |
+| SU(2), 4⁴ sites, β = 1: plaquette | 0.24336(33) | 0.24339, strong coupling u + 4u⁵, u = I₂(1)/I₁(1) |
+
+A partially reduced model in three or four dimensions has not been compared with published values.
+
+## Fuzzy onion
+
+Without interaction ⟨Psi²⟩ agrees with the inverse of the quadratic form, and fields that depend only on the radius have the eigenvalues of the
+Laplace operator on a radial lattice (tests). With interaction only the virial identity has been checked. The phase diagram of arXiv:2608.08855 has not been reproduced.
+
 ## Eguchi–Kawai with adjoint fermions
 
 For SU(2), D = 2 the integral can be done numerically (`exact.eguchi_kawai_su2_adjoint`); `fermions="exact"` and `"rational"` both agree with it
@@ -114,5 +129,5 @@ g = h = 1 encloses the published 0.421784: (0.41996, 0.42853) at length 5 and (0
 
 ## C, Fortran and several processes
 
-The C code follows the same chains as NumPy up to rounding, and the C and Fortran example programs give equal numbers. Two processes that share
+The C code follows the same chains as NumPy up to rounding, for fermions up to the tolerance of the solver, and the C and Fortran example programs give equal numbers. Two processes that share
 the time lattice give the chains of one process, for bosons and for BMN with fermions (CPU only).

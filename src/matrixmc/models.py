@@ -19,11 +19,13 @@ from ._linalg import dag, eye_like, herm, is_torch, norm2, roll, to_numpy, total
 
 @dataclass(frozen=True)
 class Hermitian:
-    """A set of Hermitian matrices. ``shape`` holds the labels, e.g. ``(D,)`` or ``(sites, D)``."""
+    """A set of Hermitian matrices. ``shape`` holds the labels, e.g. ``(D,)`` or ``(sites, D)``. ``N`` is for models with
+    matrices of different sizes."""
 
     shape: tuple = ()
     traceless: bool = False
     scale: float = 1.0  # multiplies the HMC step of this field
+    N: int | None = None  # size of these matrices, if it is not the N of the model
 
 
 @dataclass(frozen=True)
@@ -43,6 +45,7 @@ class Model:
     target: float = 0.8  # acceptance the step size is tuned to
     start = "cold"  # default start of a run
     fast_steps = 0  # > 0: slow_force is the expensive part of the force, fast_force the rest, integrated in smaller steps
+    pseudo = None  # the pseudofermions, if there are any
     separate_action = False  # True: action_and_force returns no action, which is computed once per trajectory
 
     def action_and_force(self, state):
@@ -551,6 +554,8 @@ class SuperYangMills(YangMills):
                 raise ValueError("the integral diverges without masses for D = 3 or with a fermion mass")
         self.fermion = PointFermion(D, fermion_mass)
         self.pseudo = PseudoFermion(self.fermion, condition, single=single) if fermions == "rational" else None
+        if self.pseudo:  # larger steps go wrong now and then where an eigenvalue is small; smaller ones cost nothing overall
+            self.target = max(self.target, 0.95)
 
     start = "hot"  # the fermion operator vanishes at X = 0
     separate_action = property(lambda self: self.pseudo is not None)
