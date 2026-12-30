@@ -47,10 +47,10 @@ first 30 trajectories discarded). The kinetic term is `forward2` at T = 0.5 and 
 
 | T (trajectories per chain) | | matrixmc | 1606.04951 |
 |---|---|---|---|
-| 0.5 (445) | E/N² | 1.181(19) | 1.229(4) |
-| | Polyakov loop | 0.7894(5) | 0.78847(31) |
-| | R² = Tr X²/N | 3.1100(30) | 3.1104(26) |
-| | F² | 13.082(9) | 13.068(3) |
+| 0.5 (840) | E/N² | 1.209(13) | 1.229(4) |
+| | Polyakov loop | 0.78917(33) | 0.78847(31) |
+| | R² = Tr X²/N | 3.1096(23) | 3.1104(26) |
+| | F² | 13.075(6) | 13.068(3) |
 | 0.7 (115) | E/N² | 1.984(52) | 1.959(5) |
 | | Polyakov loop | 0.86634(60) | 0.86564(13) |
 | | R² | 3.1912(28) | 3.1941(6) |
@@ -60,8 +60,9 @@ first 30 trajectories discarded). The kinetic term is `forward2` at T = 0.5 and 
 | | R² | 3.5132(19) | 3.5139(10) |
 | | F² | 18.238(16) | 18.245(6) |
 
-Eleven of the twelve values agree within two standard errors. The energy at T = 0.5 is 4% or 2.5 standard errors low, and the
-Polyakov loop there is 1.7 high. A run five times longer than our first one did not remove the difference, and we do not know its cause.
+All twelve values agree within two standard errors of the difference. The energy at T = 0.5 was 2.5 standard errors low after 445
+trajectories; the next 395 alone give 1.238(17), and all together are 1.5 low. The Polyakov loop is 0.04 to 0.09% above the paper at
+all three temperatures, by 1.1 to 1.6 standard errors each and about 2.4 together. We have not explained this.
 R² includes 0.0033, 0.0024 and 0.0029 that we added for the trace part of X, which the paper keeps and matrixmc removes.
 
 Free limit of BMN (N = 2, μ = 10, T = 5): E/N² is 27.5(14) for 4 sites and 27.9(24) for 6, exact on the same lattices 26.84 and 25.43.
@@ -76,7 +77,7 @@ Pseudofermions against the full determinant (N = 2, three matrices with mass 2, 
 | trF2 | 0.5899(25) | 0.5868(30) |
 | polyakov | 0.7655(11) | 0.7665(12) |
 
-Not finished: the energy of BFSS at T = 0.5, and BMN with fermions against published values.
+Not finished: BMN with fermions against published values.
 
 ## Eguchi–Kawai with adjoint fermions
 
